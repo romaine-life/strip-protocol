@@ -1,0 +1,51 @@
+# strip-protocol
+
+The strip's protocol: what every program that talks to strip-owner shares. strip-owner holds
+the strip's records (which conversation owns which PR, each PR's state and delivery, each
+conversation's work packages) and answers over its socket; tmux-strip, work-item-management,
+claude-pane, the PR engine and the rest reach it with `Call`.
+
+- The message and state types: `Note`, `Target`, `Delivery`, `Timing`, the `Check` states,
+  `CIJob`/`CILoad`/`QueuedPR`, the stages and steps, and every request (`WaitRequest`,
+  `OwnRequest`, `GiveRequest`, `ApprovalRequest`, `RerunRequest`...).
+- Notices: `Notice`, `NewNotice`, `Code`, `WithClaude`, `Link`, the form every strip message
+  takes.
+- The client: `Call`/`CallFor` over the socket at `SocketPath()`, `Hold` for a live hold,
+  `Start`/`StartBeside` to start strip-owner when none answers, and `Level`/`OwnLevel` for
+  the integrity a caller runs at.
+- The in-process hook: inside strip-owner, `UseLocal` hands `Call` and `Hold` to its own
+  server (any `Local`), so it answers itself without the socket.
+
+The package is named `records`, so a program moving off agent-tools changes only its import
+path. The SQLite store and the server are
+[strip-store](https://forgejo.romaine.life/romaine-life/strip-store), which only strip-owner
+and claude-pane need. The two were agent-tools' `records` package until the split
+([AGT-85](https://openproject.home.romaine.life/wp/AGT-85),
+[AHT-258](https://openproject.home.romaine.life/wp/AHT-258)); the socket's methods and JSON are
+unchanged by it, so old and new programs talk over the same socket.
+
+## Using it
+
+```text
+require forgejo.romaine.life/romaine-life/strip-protocol v0.1.0
+```
+
+```go
+import "forgejo.romaine.life/romaine-life/strip-protocol"
+
+var m records.Mark
+err := records.Call("wait", records.WaitRequest{Repo: "romaine-life/pr"}, &m)
+```
+
+## Testing
+
+`go test ./...`. The client tests start no strip-owner and never reach the live socket; the
+integrity tests run a copy of the test binary at Low integrity on Windows.
+
+## Shipping
+
+A library: the `release-module` topic in
+[pipeline-templates](https://forgejo.romaine.life/romaine-life/pipeline-templates)' `fleet.json`
+tags each merge that changes the code, and every fleet repository whose `go.mod` requires it
+gets a take-up. Forgejo pushes it to its public GitHub copy, which `proxy.golang.org` serves to
+builds outside CI.
