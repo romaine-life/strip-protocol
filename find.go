@@ -45,10 +45,12 @@ func find(name, registered string) (string, error) {
 	return "", fmt.Errorf("%s is in no app's folder in at-update's records (%s) and not on this process's PATH: %w", file, registered, err)
 }
 
-// inRecords is file in the first registered app's folder that has it, by app name, the
-// order at-update gives the apps' folders in AT_HOME_PATH (register.HomePathEntries);
-// "" when none has it. A record that doesn't read is skipped, as at-update's next run
-// writes it again.
+// inRecords is file in the first registered app's folder that has it, "" when none has
+// it. The app named for the program comes first: while a program moves out of a shared
+// app into one of its own, both ship it for a while, and its own release is the current
+// one. The rest follow by app name, the order at-update gives the apps' folders in
+// AT_HOME_PATH (register.HomePathEntries). A record that doesn't read is skipped, as
+// at-update's next run writes it again.
 func inRecords(file, registered string) string {
 	if registered == "" {
 		return ""
@@ -64,6 +66,9 @@ func inRecords(file, registered string) string {
 		}
 	}
 	slices.Sort(apps)
+	if i := slices.Index(apps, strings.TrimSuffix(file, filepath.Ext(file))); i > 0 {
+		apps = append(append([]string{apps[i]}, apps[:i]...), apps[i+1:]...)
+	}
 	for _, app := range apps {
 		b, err := os.ReadFile(filepath.Join(registered, app+".json"))
 		if err != nil {

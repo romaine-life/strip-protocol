@@ -13,7 +13,8 @@ claude-pane, the PR engine and the rest reach it with `Call`.
 - The client: `Call`/`CallFor` over the socket at `SocketPath()`, `Hold` for a live hold,
   `Start` to start strip-owner when none answers, `Find`/`StartProgram` to find and start
   any house program where at-update installed it (its records in
-  `%LOCALAPPDATA%\at-update\registered`, then PATH), never beside the caller, and
+  `%LOCALAPPDATA%\at-update\registered`, the app named for the program first, then PATH),
+  never beside the caller, and
   `Level`/`OwnLevel` for the integrity a caller runs at.
 - The in-process hook: inside strip-owner, `UseLocal` hands `Call` and `Hold` to its own
   server (any `Local`), so it answers itself without the socket.

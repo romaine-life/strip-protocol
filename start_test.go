@@ -50,6 +50,12 @@ func TestFindTakesTheProgramFromTheRecordsThenPath(t *testing.T) {
 			record(l.registered, "strip-owner", l.ownApp)
 			write(filepath.Join(l.ownApp, "strip-owner"+exe), "x")
 		}, func(l layout) string { return filepath.Join(l.ownApp, "strip-owner"+exe) }},
+		{"its own app wins while at-home-tools still ships it too", func(l layout) {
+			record(l.registered, "at-home-tools", l.toolsApp)
+			write(filepath.Join(l.toolsApp, "strip-owner"+exe), "x")
+			record(l.registered, "strip-owner", l.ownApp)
+			write(filepath.Join(l.ownApp, "strip-owner"+exe), "x")
+		}, func(l layout) string { return filepath.Join(l.ownApp, "strip-owner"+exe) }},
 		{"a record wins over a PATH from before the install", func(l layout) {
 			record(l.registered, "strip-owner", l.ownApp)
 			write(filepath.Join(l.ownApp, "strip-owner"+exe), "x")
