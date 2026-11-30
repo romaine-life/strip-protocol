@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"time"
@@ -108,23 +107,30 @@ func connect() (net.Conn, error) {
 	return nil, fmt.Errorf("strip-owner isn't answering at %s: %w", SocketPath(), err)
 }
 
-// Start runs the owner, detached so it outlives what started it, from beside this
-// program or else from PATH. It exits at once if one is already running.
-func Start() error { return StartBeside("strip-owner", "serve") }
+// Start runs the owner, detached so it outlives what started it, from where the house
+// says strip-owner is installed (Find). It exits at once if one is already running.
+func Start() error { return StartProgram("strip-owner", "serve") }
 
-// StartBeside starts a program, detached, and doesn't wait for it: the one in this
-// program's folder when there is one there, else the one on PATH. Each app installs in
-// a folder of its own, and AT_HOME_PATH puts every app's current folder on PATH, so a
-// program that no longer ships beside strip-owner still finds it.
-func StartBeside(name string, args ...string) error {
-	self, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	path, err := besideOrOnPath(self, name)
+// StartProgram starts the house program name, found by Find, detached, and doesn't wait
+// for it.
+func StartProgram(name string, args ...string) error {
+	path, err := Find(name)
 	if err != nil {
 		return fmt.Errorf("starting %s: %w", name, err)
 	}
+	return Spawn(path, args...)
+}
+
+// StartBeside is StartProgram, by the name it had while every program shipped beside
+// strip-owner.
+//
+// Deprecated: use StartProgram for another program, or Spawn with os.Executable for the
+// caller itself.
+func StartBeside(name string, args ...string) error { return StartProgram(name, args...) }
+
+// Spawn starts the program at path, detached so it outlives what started it, and doesn't
+// wait for it.
+func Spawn(path string, args ...string) error {
 	cmd := exec.Command(path, args...)
 	detach(cmd)
 	if cmd.Start() != nil {
@@ -132,25 +138,8 @@ func StartBeside(name string, args ...string) error {
 		detach(cmd)
 		stayInJob(cmd)
 		if err := cmd.Start(); err != nil {
-			return fmt.Errorf("starting %s: %w", name, err)
+			return fmt.Errorf("starting %s: %w", path, err)
 		}
 	}
 	return cmd.Process.Release()
-}
-
-// besideOrOnPath is name in self's folder when it is there, else name as PATH finds it.
-// On Windows, where self ends in .exe, name gets .exe too.
-func besideOrOnPath(self, name string) (string, error) {
-	if filepath.Ext(self) == ".exe" {
-		name += ".exe"
-	}
-	beside := filepath.Join(filepath.Dir(self), name)
-	if info, err := os.Stat(beside); err == nil && !info.IsDir() {
-		return beside, nil
-	}
-	path, err := exec.LookPath(name)
-	if err != nil {
-		return "", fmt.Errorf("not beside %s and not on PATH: %w", self, err)
-	}
-	return path, nil
 }

@@ -11,8 +11,10 @@ claude-pane, the PR engine and the rest reach it with `Call`.
 - Notices: `Notice`, `NewNotice`, `Code`, `WithClaude`, `Link`, the form every strip message
   takes.
 - The client: `Call`/`CallFor` over the socket at `SocketPath()`, `Hold` for a live hold,
-  `Start`/`StartBeside` to start strip-owner when none answers, and `Level`/`OwnLevel` for
-  the integrity a caller runs at.
+  `Start` to start strip-owner when none answers, `Find`/`StartProgram` to find and start
+  any house program where at-update installed it (its records in
+  `%LOCALAPPDATA%\at-update\registered`, then PATH), never beside the caller, and
+  `Level`/`OwnLevel` for the integrity a caller runs at.
 - The in-process hook: inside strip-owner, `UseLocal` hands `Call` and `Hold` to its own
   server (any `Local`), so it answers itself without the socket.
 
