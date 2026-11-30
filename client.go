@@ -2,7 +2,6 @@ package records
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"os/exec"
@@ -32,7 +31,9 @@ const CallTimeout = 15 * time.Second
 // Medium integrity or above.
 func Call(method string, in, out any) error { return CallFor(CallTimeout, method, in, out) }
 
-// CallFor is Call for a request that takes as long as it takes, such as a wait.
+// CallFor is Call for a request that takes as long as it takes, such as a wait: timeout
+// bounds each answer. A connection that drops before the answer, as when strip-owner
+// restarts, is dialled and asked again (dial, redial.go).
 func CallFor(timeout time.Duration, method string, in, out any) error {
 	params, err := json.Marshal(in)
 	if err != nil {
@@ -48,22 +49,11 @@ func CallFor(timeout time.Duration, method string, in, out any) error {
 			return err
 		}
 	} else {
-		conn, err := connect()
+		resp, conn, err := dial(timeout, method, params, false)
 		if err != nil {
 			return err
 		}
-		defer conn.Close()
-		conn.SetDeadline(time.Now().Add(timeout))
-		if err := json.NewEncoder(conn).Encode(Request{method, params}); err != nil {
-			return err
-		}
-		var resp Response
-		if err := json.NewDecoder(conn).Decode(&resp); err != nil {
-			return fmt.Errorf("strip-owner didn't answer %s: %w", method, err)
-		}
-		if resp.Error != "" {
-			return errors.New(resp.Error)
-		}
+		conn.Close()
 		result = resp.Result
 	}
 	if out == nil {

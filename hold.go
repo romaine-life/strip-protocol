@@ -2,7 +2,9 @@ package records
 
 import (
 	"encoding/json"
-	"errors"
+	"io"
+	"net"
+	"sync"
 	"time"
 )
 
@@ -12,7 +14,8 @@ import (
 // only reads. A session holds while a PR it handed over is landing or on its way
 // (Store.Waiting), and while a tool of its holds a connection here (Hold): the hold
 // lasts exactly as long as the connection, so a tool that exits, is interrupted or is
-// killed lets go with nothing left behind (AHT-69).
+// killed lets go with nothing left behind (AHT-69). A strip-owner that restarts takes
+// the connection with it, so the tool holds again on the new one (AGT-88).
 
 // HoldRequest names who holds, and what for.
 type HoldRequest struct {
@@ -32,22 +35,59 @@ func Hold(session, label string) (release func(), err error) {
 		json.Unmarshal(params, &h)
 		return local.Hold(h), nil
 	}
-	conn, err := connect()
+	_, conn, err := dial(CallTimeout, "hold", params, false)
 	if err != nil {
-		return nil, err
-	}
-	conn.SetDeadline(time.Now().Add(CallTimeout))
-	var resp Response
-	if err := json.NewEncoder(conn).Encode(Request{"hold", params}); err == nil {
-		err = json.NewDecoder(conn).Decode(&resp)
-	}
-	if err == nil && resp.Error != "" {
-		err = errors.New(resp.Error)
-	}
-	if err != nil {
-		conn.Close()
 		return nil, err
 	}
 	conn.SetDeadline(time.Time{})
-	return func() { conn.Close() }, nil
+	h := &held{conn: conn}
+	go h.keep(params)
+	return h.release, nil
+}
+
+// held is a hold over the socket: the connection that holds it now, and whether its
+// caller let it go.
+type held struct {
+	mu   sync.Mutex
+	conn net.Conn
+	let  bool
+}
+
+// keep holds again each time the connection ends while the caller still holds, as
+// strip-owner restarting ends it, until a hold fails: a hold is the window's colour,
+// never worth stopping the tool for.
+func (h *held) keep(params json.RawMessage) {
+	for {
+		h.mu.Lock()
+		conn := h.conn
+		h.mu.Unlock()
+		io.Copy(io.Discard, conn)
+		h.mu.Lock()
+		let := h.let
+		h.mu.Unlock()
+		if let {
+			return
+		}
+		_, next, err := dial(CallTimeout, "hold", params, true)
+		if err != nil {
+			return
+		}
+		next.SetDeadline(time.Time{})
+		h.mu.Lock()
+		if h.let {
+			h.mu.Unlock()
+			next.Close()
+			return
+		}
+		h.conn = next
+		h.mu.Unlock()
+	}
+}
+
+func (h *held) release() {
+	h.mu.Lock()
+	h.let = true
+	conn := h.conn
+	h.mu.Unlock()
+	conn.Close()
 }

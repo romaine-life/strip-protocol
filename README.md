@@ -16,6 +16,14 @@ claude-pane, the PR engine and the rest reach it with `Call`.
   `%LOCALAPPDATA%\at-update\registered`, the app named for the program first, then PATH),
   never beside the caller, and
   `Level`/`OwnLevel` for the integrity a caller runs at.
+- Restarts: a call whose connection drops before its answer, as when strip-owner restarts
+  under it, dials again (starting strip-owner where the caller may) and asks again, for up
+  to `RestartWithin` (2 minutes) after the drop. Reads, waits (`wait`, `WaitWake`), holds and
+  the keyed writes (`note`, `land`, `own`, `remote-wait`, `account`, `changed`,
+  `check-hold`) are asked again; `give`, `save`, `ask`, `approval`, `rerun` and `stop` fail
+  instead, saying whether they happened is unknown. A wait asked again ends with the new
+  strip-owner's count, so its caller reads and waits again. An answer, an error answer
+  included, is never asked again.
 - The in-process hook: inside strip-owner, `UseLocal` hands `Call` and `Hold` to its own
   server (any `Local`), so it answers itself without the socket.
 
