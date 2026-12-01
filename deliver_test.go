@@ -1,6 +1,7 @@
 package records
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -69,5 +70,48 @@ func TestAnAppReleaseSaysItReachesEveryTargetedPC(t *testing.T) {
 		if !strings.Contains(forClaude, want) {
 			t.Fatalf("%q lacks %q", forClaude, want)
 		}
+	}
+}
+
+// A repo on pipeline-templates' suites takes a release up by merge-queue's bump on its
+// main, which strip-owner starts nothing for, so its take-up step says that, and a repo off
+// them keeps its take-up run's PR (MQ-8).
+func TestATakeUpSaysWhoBumpsMain(t *testing.T) {
+	queued := Target{Repo: "o/pr", Needs: "forgejo.romaine.life/o/strip-protocol v0.1.5", QueueBumps: true}
+	does := queued.Does()
+	if !strings.HasPrefix(does, "merge-queue writes pr's dependency bump to strip-protocol v0.1.5 onto its main as one commit once that release is tagged, or says on the PR it landed why it couldn't; "+
+		"strip-owner reads pr's main on each look, which a push there brings, until its go.mod requires strip-protocol v0.1.5 or newer; then the runs on pr's main") || strings.Contains(does, "take-up run") {
+		t.Fatal(does)
+	}
+	if facts := queued.Facts(); facts[0][1] != does {
+		t.Fatal(facts)
+	}
+	// By commit, merge-queue's bump waits on no Forgejo copy of strip-owner's.
+	commit := strings.Repeat("a", 40)
+	queued.Needs = "github.com/o/lib " + commit
+	if doing, _ := queued.Step(); doing != "pr taking lib aaaaaaa" {
+		t.Fatal(doing)
+	}
+	if does := queued.Does(); !strings.HasPrefix(does, "merge-queue writes pr's dependency bump to lib aaaaaaa onto its main") {
+		t.Fatal(does)
+	}
+	// Off the suites, and in a record kept before the field was, the take-up run's PR.
+	off := Target{Repo: "o/tool", Needs: "forgejo.romaine.life/o/strip-protocol v1.2.34"}
+	if does := off.Does(); !strings.HasPrefix(does, "tool's take-up run opens a PR moving its go.mod to strip-protocol v1.2.34, which Forgejo's scheduled merge lands on its main; then ") {
+		t.Fatal(does)
+	}
+	off.Needs = "github.com/o/lib " + commit
+	if doing, _ := off.Step(); doing != "Forgejo copying lib aaaaaaa" {
+		t.Fatal(doing)
+	}
+	if does := off.Does(); !strings.HasPrefix(does, "Forgejo's copy of github.com/o/lib has to hold commit aaaaaaa before strip-owner starts tool's take-up; then tool's take-up run opens a PR") {
+		t.Fatal(does)
+	}
+	var kept Target
+	if err := json.Unmarshal([]byte(`{"repo":"o/tool","needs":"m v1","since":1}`), &kept); err != nil || kept.QueueBumps {
+		t.Fatal(kept, err)
+	}
+	if b, err := json.Marshal(Target{Repo: "o/tool"}); err != nil || strings.Contains(string(b), "queueBumps") {
+		t.Fatal(string(b), err)
 	}
 }

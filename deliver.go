@@ -35,7 +35,12 @@ type Target struct {
 	Needs string `json:"needs,omitempty"`
 	// ModPath is the folder of the go.mod a downstream repo bumps.
 	ModPath string `json:"modPath,omitempty"`
-	Tag     string `json:"tag,omitempty"` // its release that carries the change
+	// QueueBumps says merge-queue writes a downstream repo's bump onto its main, one commit
+	// once the release it needs is tagged: a repo on pipeline-templates' suites (MQ-8).
+	// strip-owner starts nothing for it. Off them, false, its take-up run (dispatch.yml)
+	// opens a PR, which a record kept before the field was also reads as.
+	QueueBumps bool   `json:"queueBumps,omitempty"`
+	Tag        string `json:"tag,omitempty"` // its release that carries the change
 	// ReleaseURL is that release's page on Forgejo, which the delivered post links.
 	ReleaseURL string `json:"releaseURL,omitempty"`
 	// Steps are the steps it finished, in order, which the delivered post lists (ATC-155).
@@ -187,7 +192,7 @@ func (t Target) waiting() waiting {
 		module = path.Base(module)
 		if len(version) == 40 { // a commit, for a module taken up by commit
 			version = version[:7]
-			if t.Started == 0 {
+			if t.Started == 0 && !t.QueueBumps {
 				// The take-up starts once Forgejo's copy of the GitHub module holds it.
 				return waiting{"Forgejo copying " + module + " " + version, StepCopying, module + " " + version, StageDownstream}
 			}
@@ -235,14 +240,21 @@ func (t Target) does(stage string) string {
 	switch stage {
 	case StageDownstream:
 		module, version, _ := strings.Cut(t.Needs, " ")
-		s := ""
-		if len(version) == 40 {
+		commit := len(version) == 40
+		if commit {
 			version = version[:7]
-			if t.Started == 0 && !t.Released {
-				s = "Forgejo's copy of " + module + " has to hold commit " + version + " before strip-owner starts " + name + "'s take-up; then "
-			}
 		}
-		return s + name + "'s take-up run opens a PR moving its go.mod to " + path.Base(module) + " " + version +
+		wants := path.Base(module) + " " + version
+		if t.QueueBumps {
+			return "merge-queue writes " + name + "'s dependency bump to " + wants + " onto its main as one commit once that release is tagged, " +
+				"or says on the PR it landed why it couldn't; strip-owner reads " + name + "'s main on each look, which a push there brings, " +
+				"until its go.mod requires " + wants + " or newer; then " + t.releases()
+		}
+		s := ""
+		if commit && t.Started == 0 && !t.Released {
+			s = "Forgejo's copy of " + module + " has to hold commit " + version + " before strip-owner starts " + name + "'s take-up; then "
+		}
+		return s + name + "'s take-up run opens a PR moving its go.mod to " + wants +
 			", which Forgejo's scheduled merge lands on its main; then " + t.releases()
 	case StageRelease:
 		return t.releases()
