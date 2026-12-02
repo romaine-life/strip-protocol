@@ -37,6 +37,7 @@ var redialPause = 50 * time.Millisecond
 var repeatable = map[string]bool{
 	// Reads, and waits that ask again from where they were.
 	"mark": true, "wait": true, "wake": true, "landing": true, "conversation": true, "pr": true, "ci": true,
+	"account-reading": true,
 	// Keyed, so a second finds the first's work done: note writes the PR's row as read,
 	// land marks a PR for landing once and claims it only if nobody owns it, own claims
 	// only a PR nobody owns, remote-wait adds the session to the PR's waiters once, and
