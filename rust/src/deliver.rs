@@ -897,9 +897,7 @@ pub fn took(seconds: i64) -> String {
         return format!("{seconds}s");
     }
     if d < Duration::HOUR {
-        // Go's int(d.Round(time.Minute).Minutes()): d is under an hour and not negative
-        // here, where Round's half away from zero is the nearest minute, half up.
-        return format!("{}m", (d.0 + Duration::MINUTE.0 / 2) / Duration::MINUTE.0);
+        return format!("{}m", d.round(Duration::MINUTE).minutes() as i64);
     }
     format!("{}h{:02}m", d.hours() as i64, d.minutes() as i64 % 60)
 }
