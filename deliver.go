@@ -339,6 +339,9 @@ func (t Target) did(stage string) string {
 			return s + name + "'s release run published " + t.Tag + pcs
 		case t.Unreleased != "":
 			return s + "its run passed and made no release of it, so nothing of " + name + " is released or installed"
+		case t.Held != "" && t.Needs == "":
+			return "the run on " + name + "'s merge commit failed; strip-owner counted " + t.Held +
+				" as its release, as running a commit that holds the change"
 		}
 		return s + "the runs on " + name + "'s main passed without a release of it, so its main CI stands for its release"
 	case StageCluster:
@@ -477,7 +480,8 @@ func (d Delivery) nowKey() string {
 // window as the system's report (ATC-155): data, no prose. Under "Release complete", a
 // table of what released (each release linked, or for a repo that publishes none, the
 // commit its applier applied where one applies it, else the run on its merge commit
-// as main CI), the PR by its title cut to fit, and the
+// as main CI, said failed where it failed and something later stood in for it), the PR
+// by its title cut to fit, and the
 // work package its description links; then a table of each step from opening the PR to
 // complete, with when it finished, how long it took and how long it usually takes. It
 // gives no instruction (AGT-31). usual is a repo's usual seconds for a stage, 0 when
@@ -621,6 +625,11 @@ func (d Delivery) Carried(n Note) [][2]string {
 				commit = "[" + commit + "](https://" + n.Host + "/" + t.Repo + "/commit/" + t.AppliedCommit + ")"
 			}
 			about = append(about, [2]string{t.applier(), name + " applied " + commit})
+		case t.Needs == "" && n.ReleaseRun != "" && t.Held != "":
+			// The run on its merge commit failed and something later stood in for it: the
+			// post says the run failed and names what stood in, never "passed" for a run
+			// that failed (infra-bootstrap run 485, its apply failed, SO-4).
+			about = append(about, [2]string{"main CI", name + " [failed](" + n.ReleaseRun + "), in its place " + TableCell.Replace(t.Held)})
 		case t.Needs == "" && n.ReleaseRun != "":
 			// A repo that publishes no release is delivered by the runs on its merge
 			// commit, so the post names that run, not a release it never makes (AGT-42).

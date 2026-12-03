@@ -115,3 +115,34 @@ func TestATakeUpSaysWhoBumpsMain(t *testing.T) {
 		t.Fatal(string(b), err)
 	}
 }
+
+// A run on the merge commit that failed is never called passed: where something later
+// stood in for it as the release, the post says the run failed and names what stood in
+// (infra-bootstrap run 485, whose apply failed while Argo CD ran its apps, SO-4).
+func TestAFailedMainRunIsNeverCalledPassed(t *testing.T) {
+	none := func(string, string) int64 { return 0 }
+	run := "https://forgejo/o/infra-bootstrap/actions/runs/485"
+	n := Note{Repo: "o/infra-bootstrap", URL: "https://pr/63", Merged: 100, Release: CheckFailed, ReleaseRun: run}
+	held := Delivery{Done: true, Targets: []Target{{Repo: "o/infra-bootstrap", Held: "Argo CD's infra-bootstrap's 8 apps",
+		Released: true, Followed: true, Deployed: true, Applied: true, Done: true, Steps: []StepDone{{StageRelease, 200, 100}}}}}
+	post := held.Post(n, none, time.Unix(400, 0))
+	for _, want := range []string{
+		"| main CI | infra-bootstrap [failed](" + run + "), in its place Argo CD's infra-bootstrap's 8 apps |",
+		"| main CI infra-bootstrap | the run on infra-bootstrap's merge commit failed; strip-owner counted Argo CD's infra-bootstrap's 8 apps as its release",
+	} {
+		if !strings.Contains(post, want) {
+			t.Fatalf("%q lacks %q", post, want)
+		}
+	}
+	if strings.Contains(post, "passed") {
+		t.Fatalf("a failed run called passed: %q", post)
+	}
+
+	n.Release = CheckPassed
+	passed := held
+	passed.Targets = []Target{held.Targets[0]}
+	passed.Targets[0].Held = ""
+	if post := passed.Post(n, none, time.Unix(400, 0)); !strings.Contains(post, "| main CI | infra-bootstrap [passed]("+run+") |") {
+		t.Fatalf("a passed run: %q", post)
+	}
+}
