@@ -60,3 +60,35 @@ A library: the `release-module` topic in
 tags each merge that changes the code, and every fleet repository whose `go.mod` requires it
 gets a take-up. Forgejo pushes it to its public GitHub copy, which `proxy.golang.org` serves to
 builds outside CI.
+
+## Rust
+
+The same package as a Rust crate, in `rust/` beside the Go
+([ATT-100](https://openproject.home.romaine.life/wp/ATT-100)): every type with the same JSON,
+read and written through [gojson](https://forgejo.romaine.life/romaine-life/gojson) so Go and
+Rust programs share the socket and the records; notices and posts in the same words, byte for
+byte; the client with the same redial, hold and start rules. The Go stays until its last Go
+user has converted.
+
+```toml
+strip-protocol = { git = "https://forgejo.romaine.life/romaine-life/strip-protocol", tag = "v0.1.8" }
+```
+
+```rust
+let mut m = strip_protocol::Mark::default();
+strip_protocol::call("wait", &strip_protocol::WaitRequest { repo: "romaine-life/pr".into(), ..Default::default() }, &mut m)?;
+```
+
+`cargo test` runs the Go's tests carried over. The comparison with the Go runs both on the same
+cases and fails on any difference it doesn't explain:
+
+```text
+mkdir cmp
+CMP_DIR=$PWD/cmp go test ./compare/ -run TestCompare
+CMP_DIR=$PWD/cmp cargo test --release --test compare -- --nocapture
+```
+
+The one known difference, counted by the comparison: a non-ASCII commit cut mid-character is
+held as U+FFFD where Go holds the broken bytes. Socket
+failures are worded as Go's net errors are, but not byte for byte; a detached start uses no
+`SW_HIDE`, which only a GUI program would show.

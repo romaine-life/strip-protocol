@@ -1,0 +1,40 @@
+[package]
+name = "strip-protocol"
+version = "0.1.0"
+edition = "2024"
+description = "The strip's protocol in Rust, as the Go package records is: what every program that talks to strip-owner shares (ATT-100)"
+license = "MIT"
+repository = "https://forgejo.romaine.life/romaine-life/strip-protocol"
+publish = false
+
+[lib]
+# The Go package is named records; the crate keeps the repository's name.
+name = "strip_protocol"
+
+[dependencies]
+# Go's encoding/json, byte for byte: the socket's JSON is shared with Go programs (ATT-99).
+gojson = { git = "https://forgejo.romaine.life/romaine-life/gojson", tag = "v0.1.0" }
+serde = { version = "1.0.229", features = ["derive"] }
+# Times of day in this PC's zone, as Go's time.Local gives them.
+jiff = "0.2.38"
+# The socket is AF_UNIX on Windows too, which std has only on Unix.
+socket2 = { version = "0.6", features = ["all"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Threading",
+    "Win32_System_Kernel",
+    "Win32_System_Time",
+    "Win32_System_Diagnostics_Debug",
+    "Wdk_System_Threading",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+serde_json = "1"
