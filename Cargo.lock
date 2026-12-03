@@ -31,6 +31,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "gopath"
+version = "0.1.0"
+source = "git+https://forgejo.romaine.life/romaine-life/gopath?tag=v0.1.1#762cae1d087b1cdc41b8edc06023f3989fd0fae1"
+dependencies = [
+ "gostrings 0.1.0 (git+https://forgejo.romaine.life/romaine-life/gostrings?tag=v0.1.0)",
+ "windows-sys",
+]
+
+[[package]]
+name = "gostrings"
+version = "0.1.0"
+source = "git+https://forgejo.romaine.life/romaine-life/gostrings?tag=v0.1.0#7be406021a488db0c40a2eedde6be94d8fadd4ea"
+
+[[package]]
+name = "gostrings"
+version = "0.1.0"
+source = "git+https://forgejo.romaine.life/romaine-life/gostrings?tag=v0.1.2#70457d018fb37bd80b4824fad020b5eeaea68c83"
+
+[[package]]
 name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -215,6 +234,8 @@ name = "strip-protocol"
 version = "0.1.0"
 dependencies = [
  "gojson",
+ "gopath",
+ "gostrings 0.1.0 (git+https://forgejo.romaine.life/romaine-life/gostrings?tag=v0.1.2)",
  "jiff",
  "libc",
  "serde",

@@ -1,20 +1,9 @@
 //! What Go's strings and path packages do that the strip's words rest on, as Go does it.
 
 /// Go's `path.Base`: the last element of a slash-separated path, trailing slashes dropped;
-/// `.` for an empty path and `/` for one of slashes alone.
+/// `.` for an empty path and `/` for one of slashes alone (the gopath crate's, ATT-52).
 pub fn path_base(p: &str) -> String {
-    if p.is_empty() {
-        return ".".to_string();
-    }
-    let p = p.trim_end_matches('/');
-    let p = match p.rfind('/') {
-        Some(i) => &p[i + 1..],
-        None => p,
-    };
-    if p.is_empty() {
-        return "/".to_string();
-    }
-    p.to_string()
+    gopath::unix::base(p)
 }
 
 /// Go's `strings.Cut`: before and after the first `sep`, and whether it was there.
