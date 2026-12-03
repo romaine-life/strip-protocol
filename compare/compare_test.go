@@ -41,6 +41,23 @@ func odd() string {
 
 func pick[T any](xs ...T) T { return xs[r.IntN(len(xs))] }
 
+// outputs are a job's outputs: none, empty, a `delivered` value, or odd keys and values.
+func outputs() map[string]string {
+	switch r.IntN(4) {
+	case 0:
+		return nil
+	case 1:
+		return map[string]string{}
+	case 2:
+		return map[string]string{"delivered": pick("applied", "published v1.2.3", "drafted v0.1.8", odd())}
+	}
+	o := map[string]string{}
+	for n := r.IntN(4); n > 0; n-- {
+		o[odd()] = odd()
+	}
+	return o
+}
+
 func maybe(p int) bool { return r.IntN(100) < p }
 
 func str(p int, real ...string) string {
@@ -261,7 +278,7 @@ func TestCompare(t *testing.T) {
 			in.Runners = append(in.Runners, runner())
 		}
 		in.Job = records.JobEvent{ID: r.Int64N(8), Attempt: 1, Name: "scope", Status: pick("waiting", "running", "success", "failure", "cancelled", "skipped", "blocked", odd()),
-			Labels: pick([]string{"ubuntu-latest"}, nil, []string{}), URL: jobURL()}
+			Labels: pick([]string{"ubuntu-latest"}, nil, []string{}), URL: jobURL(), Outputs: outputs()}
 		in.Labels = pick([]string{"ubuntu-latest"}, []string{"Windows-2022"}, []string{"NAS"}, nil, []string{odd(), odd()})
 		in.RunsOn = pick([]string{"ubuntu-latest"}, []string{"linux", "cluster"}, nil)
 		place, ok := in.L.Place(in.Checks)
@@ -371,6 +388,20 @@ func TestCompare(t *testing.T) {
 		var c records.Conversation
 		e5 := json.Unmarshal([]byte(doc), &c)
 		add("decode", doc, errText(e1), js(n), errText(e2), js(tg), errText(e3), js(d), errText(e4), js(l), errText(e5), js(c))
+	}
+	// A job event as pr-events carries it, its outputs above all (SO-4).
+	jobDocs := []string{`{"outputs":null}`, `{"outputs":{}}`, `{"outputs":{"delivered":"applied"}}`, `{"outputs":{"a":1}}`,
+		`{"outputs":[]}`, `{"outputs":"x"}`, `{"outputs":{"a":"1","a":"2"}}`, `{"Outputs":{"delivered":"published v1"}}`,
+		`{"outputs":{"delivered":null}}`, `{"outputs":{"":"","é":" "}}`, `{"id":1,"labels":null,"outputs":{"delivered":"drafted v2"}}`}
+	for range 300 {
+		b, _ := json.Marshal(records.JobEvent{ID: r.Int64N(1 << 40), Attempt: r.IntN(4), Name: odd(), Status: str(90, "success", "failure"),
+			Labels: pick([]string{"linux"}, nil), URL: jobURL(), Outputs: outputs()})
+		jobDocs = append(jobDocs, string(b))
+	}
+	for _, doc := range jobDocs {
+		var j records.JobEvent
+		err := json.Unmarshal([]byte(doc), &j)
+		add("job", doc, errText(err), js(j), j.Delivered())
 	}
 	convs := []records.Conversation{{}, {Version: 3, State: []byte{}, PRs: []records.Note{}}, {Version: 9, State: []byte("{\"x\":1}\x00\xff"), PRs: []records.Note{note()}, History: []records.Note{note(), note()}}}
 	for _, c := range convs {

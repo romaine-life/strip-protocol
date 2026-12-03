@@ -245,6 +245,15 @@ fn answer(op: &str, input: &Value) -> Vec<String> {
             one::<Conversation>(doc, &mut out);
             out
         }
+        "job" => {
+            let doc = input.as_str().unwrap().as_bytes();
+            let mut j = JobEvent::default();
+            let err = gojson::unmarshal_into(doc, &mut j)
+                .err()
+                .map(|e| e.to_string())
+                .unwrap_or_default();
+            vec![err, js(&j), j.delivered().to_string()]
+        }
         "conversation" => {
             let c: Conversation = de(input);
             vec![
