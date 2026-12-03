@@ -109,7 +109,7 @@ mod imp {
         }
 
         /// When the process started.
-        pub fn created(&self) -> Result<jiff::Timestamp, String> {
+        pub fn created(&self) -> Result<gotime::Time, String> {
             let z = FILETIME {
                 dwLowDateTime: 0,
                 dwHighDateTime: 0,
@@ -126,7 +126,8 @@ mod imp {
             let ticks = (c.dwHighDateTime as i64) << 32 | c.dwLowDateTime as i64;
             // 100-ns ticks since 1601, as Go's Filetime.Nanoseconds counts them.
             let ns = (ticks - 116_444_736_000_000_000) * 100;
-            jiff::Timestamp::from_nanosecond(ns as i128).map_err(|e| e.to_string())
+            // Go's time.Unix(0, ns).
+            Ok(gotime::Time::unix(0, ns))
         }
 
         /// The full path of the program the process runs.

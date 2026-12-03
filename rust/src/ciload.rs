@@ -423,9 +423,10 @@ impl CIJob {
 mod tests {
     use super::*;
     use crate::Delivery;
-    use crate::gotime::clock_at;
+    use crate::deliver::clock_at;
     use crate::holdpost::{headed_hold_post, hold_heading, place_line, since_mark};
     use crate::note::{CHECK_RUNNING, CHECK_WAITING, Note};
+    use gotime::{Time, Zone};
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
@@ -522,17 +523,8 @@ mod tests {
         l = l.with_runners(310, std::slice::from_ref(&down));
         let mut p = l.place(&pr_checks(5)).unwrap();
         assert!(p.offline == 250 && p.ahead == 1, "place {p:?}");
-        let tz = crate::gotime::local();
-        let now = jiff::civil::date(2026, 11, 28)
-            .at(13, 0, 0, 0)
-            .to_zoned(tz.clone())
-            .unwrap();
-        p.offline = jiff::civil::date(2026, 11, 28)
-            .at(12, 28, 0, 0)
-            .to_zoned(tz)
-            .unwrap()
-            .timestamp()
-            .as_second();
+        let now = Time::date(2026, 11, 28, 13, 0, 0, 0, Zone::local());
+        p.offline = Time::date(2026, 11, 28, 12, 28, 0, 0, Zone::local()).unix_secs();
         assert_eq!(
             place_line(&p, &now),
             "The Linux runner has been offline since 12:28 PM: 1 job ahead."
@@ -598,7 +590,7 @@ mod tests {
             ],
             ..CILoad::default()
         };
-        let now = crate::gotime::unix_local(1000);
+        let now = Time::unix(1000, 0).local();
         let none = |_: &str, _: &str| 0;
         let post = headed_hold_post(
             &hold_heading(&n),

@@ -12,7 +12,7 @@ pub fn find(name: &str) -> Result<String, Error> {
 
 /// at-update's records, one <app>.json per installed app: %LOCALAPPDATA%\at-update\registered.
 fn registered_dir() -> String {
-    match gopath::user_cache_dir() {
+    match goos::user_cache_dir() {
         Ok(local) => gopath::join(&[&local, "at-update", "registered"]),
         Err(_) => String::new(),
     }

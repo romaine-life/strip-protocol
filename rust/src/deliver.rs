@@ -2,13 +2,12 @@
 //! delivered (AHT-69). The Go's deliver.go, its words kept exactly.
 
 use crate::gostr::{cut, cut_width, first_line, link_text, path_base, plain, short, table_cell};
-use crate::gotime::{clock_at, took};
 use crate::note::Note;
 use crate::notice::{FOR_CLAUDE, add_row, table};
 use crate::omit;
 use crate::timing::{STAGE_CI, STAGE_RELEASE, WHOLE_PR};
 use gojson::go_struct;
-use jiff::Zoned;
+use gotime::{Duration, Time};
 
 /// A repo started on a bump, until its release carries it.
 pub const STAGE_DOWNSTREAM: &str = "@downstream";
@@ -659,7 +658,7 @@ impl Delivery {
 
     /// What the session hears when the delivery is done (ATC-155): the releases, the PR and
     /// its work package, then each step's time, then what each step did, for Claude.
-    pub fn post(&self, n: &Note, usual: Usual, now: &Zoned) -> String {
+    pub fn post(&self, n: &Note, usual: Usual, now: &Time) -> String {
         let mut about = self.carried(n);
         let pr = if n.title.is_empty() {
             n.url.clone()
@@ -879,3 +878,28 @@ pub const PHASE_CI: &str = "CI";
 pub const PHASE_MERGE: &str = "merge";
 pub const PHASE_MAIN_CI: &str = "main CI";
 pub const PHASE_DELIVERY: &str = "delivery";
+
+/// Go's `ClockAt`: a moment as the post says it, the time of day, with the date on a day
+/// other than now's, both in now's zone.
+pub fn clock_at(at: i64, now: &Time) -> String {
+    let t = Time::unix(at, 0).in_zone(now.zone().clone());
+    if t.year_day() == now.year_day() && t.year() == now.year() {
+        return t.format("3:04 PM");
+    }
+    t.format("Jan 2 3:04 PM")
+}
+
+/// Go's `Took`: seconds as the strip says them, `45s`, `12m`, `1h05m`. The duration's
+/// nanoseconds wrap past int64 as Go's multiplication does.
+pub fn took(seconds: i64) -> String {
+    let d = Duration(seconds) * Duration::SECOND.0;
+    if d < Duration::MINUTE {
+        return format!("{seconds}s");
+    }
+    if d < Duration::HOUR {
+        // Go's int(d.Round(time.Minute).Minutes()): d is under an hour and not negative
+        // here, where Round's half away from zero is the nearest minute, half up.
+        return format!("{}m", (d.0 + Duration::MINUTE.0 / 2) / Duration::MINUTE.0);
+    }
+    format!("{}h{:02}m", d.hours() as i64, d.minutes() as i64 % 60)
+}

@@ -6,8 +6,9 @@ fn none(_: &str, _: &str) -> i64 {
     0
 }
 
-fn at(s: i64) -> jiff::Zoned {
-    crate::gotime::unix_local(s)
+/// now at the Unix second `s` in the PC's zone, as Go's `time.Unix(s, 0)` is.
+fn at(s: i64) -> gotime::Time {
+    gotime::Time::unix(s, 0).local()
 }
 
 // Of a delivery's steps, the strip names a late one, with the limit it passed, wherever it
@@ -255,4 +256,31 @@ fn a_failed_main_run_is_never_called_passed() {
         post.contains(&format!("| main CI | infra-bootstrap [passed]({run}) |")),
         "{post}"
     );
+}
+
+#[test]
+fn took_is_said_as_go_says_it() {
+    for (s, want) in [
+        (0, "0s"),
+        (59, "59s"),
+        (60, "1m"),
+        (89, "1m"),
+        (90, "2m"),
+        (3599, "60m"),
+        (3600, "1h00m"),
+        (3725, "1h02m"),
+        (-5, "-5s"),
+        (3540, "59m"),
+        (3570, "60m"),
+        (3630, "1h00m"),
+        // Go 1.26.4's answers where the nanoseconds wrap past int64, as Go's
+        // multiplication wraps them.
+        (i64::MAX, "9223372036854775807s"),
+        (i64::MIN, "-9223372036854775808s"),
+        (9_223_372_036, "2562047h47m"),
+        (9_223_372_037, "9223372037s"),
+        (9_223_372_096, "9223372096s"),
+    ] {
+        assert_eq!(crate::took(s), want, "{s}");
+    }
 }

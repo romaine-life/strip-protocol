@@ -215,7 +215,7 @@ pub fn base() -> String {
     if !base.is_empty() {
         return base;
     }
-    let home = gopath::user_home_dir().unwrap_or_default();
+    let home = goos::user_home_dir().unwrap_or_default();
     gopath::join(&[&home, ".local", "state"])
 }
 

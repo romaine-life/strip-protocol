@@ -31,8 +31,9 @@ fn de<T: gojson::Decode + Default + Send>(v: &Value) -> T {
     gojson::unmarshal(&serde_json::to_vec(v).unwrap()).unwrap_or_else(|e| panic!("{e}: {v}"))
 }
 
-fn at(s: i64) -> jiff::Zoned {
-    gotime::unix_local(s)
+/// now at the Unix second `s` in the PC's zone, as the Go's `time.Unix(s, 0)` is.
+fn at(s: i64) -> gotime::Time {
+    gotime::Time::unix(s, 0).local()
 }
 
 go_struct! {

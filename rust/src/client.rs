@@ -72,50 +72,9 @@ pub fn set_restart_within(d: Duration) {
     with_settings(|s| s.restart_within = d)
 }
 
-/// Go's `%v` of a Duration, for the few the client names: `2m0s`, `1s`, `500ms`.
+/// Go's `%v` of a Duration (gotime's): `2m0s`, `1s`, `500ms`.
 pub(crate) fn go_duration(d: Duration) -> String {
-    let ns = d.as_nanos();
-    if ns == 0 {
-        return "0s".to_string();
-    }
-    if ns < 1_000_000_000 {
-        let (unit, div) = if ns < 1_000 {
-            ("ns", 1)
-        } else if ns < 1_000_000 {
-            ("µs", 1_000)
-        } else {
-            ("ms", 1_000_000)
-        };
-        return format!("{}{unit}", trim_frac(ns, div));
-    }
-    let secs = d.as_secs();
-    let frac = d.subsec_nanos() as u128;
-    let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
-    let sec = trim_frac(s as u128 * 1_000_000_000 + frac, 1_000_000_000);
-    if h > 0 {
-        format!("{h}h{m}m{sec}s")
-    } else if m > 0 {
-        format!("{m}m{sec}s")
-    } else {
-        format!("{sec}s")
-    }
-}
-
-fn trim_frac(v: u128, div: u128) -> String {
-    let whole = v / div;
-    let mut frac = v % div;
-    if frac == 0 {
-        return whole.to_string();
-    }
-    let mut digits = div.to_string().len() - 1;
-    let mut s = String::new();
-    while frac > 0 && digits > 0 {
-        let p = 10u128.pow(digits as u32 - 1);
-        s.push(char::from(b'0' + (frac / p) as u8));
-        frac %= p;
-        digits -= 1;
-    }
-    format!("{whole}.{}", s.trim_end_matches('0'))
+    gotime::Duration(i64::try_from(d.as_nanos()).unwrap_or(i64::MAX)).to_string()
 }
 
 /// A connection to strip-owner, with the deadline its exchange runs to.

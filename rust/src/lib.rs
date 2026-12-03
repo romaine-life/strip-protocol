@@ -23,7 +23,6 @@ mod events;
 mod find;
 pub mod gopath;
 pub mod gostr;
-pub mod gotime;
 mod gourl;
 mod holdpost;
 mod integrity;
@@ -52,7 +51,7 @@ pub use deliver::{
     Delivery, INSTALLED_RECORD, JOB_DELIVER, PCResult, PHASE_CI, PHASE_DELIVERY, PHASE_MAIN_CI,
     PHASE_MERGE, STAGE_APPLY, STAGE_CLUSTER, STAGE_DOWNSTREAM, STAGE_INSTALL, STEP_APPLYING,
     STEP_COPYING, STEP_INSTALLING, STEP_READING, STEP_RELEASING, STEP_ROLLING_OUT, STEP_TAKING,
-    StepDone, Target, Usual,
+    StepDone, Target, Usual, clock_at, took,
 };
 pub use events::{JobEvent, RunEvent};
 #[allow(deprecated)]
@@ -61,7 +60,6 @@ pub use find::{find, spawn, start, start_beside, start_program};
 /// string that isn't base64.
 pub use gojson::Bytes;
 pub use gostr::table_cell;
-pub use gotime::{clock_at, took};
 pub use holdpost::{
     FOLD_MARK, headed_hold_post, hold_heading, hold_post, pr_link, remote_holding, since_mark,
     steps_to_come,

@@ -7,14 +7,14 @@ use crate::deliver::{
     Delivery, PHASE_CI, PHASE_MAIN_CI, PHASE_MERGE, STAGE_APPLY, STAGE_CLUSTER, STAGE_DOWNSTREAM,
     STAGE_INSTALL, Usual,
 };
+use crate::deliver::{clock_at, took};
 use crate::gostr::{cut, cut_width, link_text, path_base, table_cell};
-use crate::gotime::{clock_at, took};
 use crate::note::{
     CHECK_FAILED, CHECK_NEVER_RAN, CHECK_PASSED, CHECK_RUNNING, CHECK_SKIPPED, CHECK_WAITING,
     CHECK_WARNING, Check, Note, StepToCome,
 };
 use crate::timing::{STAGE_CI, STAGE_RELEASE};
-use jiff::Zoned;
+use gotime::Time;
 
 /// A cell's time so far, which at-claude counts up each second while it holds the window.
 pub fn since_mark(at: i64) -> String {
@@ -35,7 +35,7 @@ pub fn hold_post(
     d: &Delivery,
     usual: Usual,
     hide: Option<&dyn Fn(&Check) -> bool>,
-    now: &Zoned,
+    now: &Time,
 ) -> String {
     headed_hold_post(&hold_heading(n), n, d, None, usual, hide, now)
 }
@@ -53,7 +53,7 @@ pub fn headed_hold_post(
     ci: Option<&CILoad>,
     usual: Usual,
     hide: Option<&dyn Fn(&Check) -> bool>,
-    now: &Zoned,
+    now: &Time,
 ) -> String {
     let mut b = String::new();
     b.push_str(&format!("**{head}** · {}\n\n", pr_link(n)));
@@ -374,7 +374,7 @@ fn first_started(checks: &[Check]) -> i64 {
 
 /// Where a PR's waiting checks stand: the runner they need and whether it is up, and how
 /// many jobs Forgejo hands it before them.
-pub(crate) fn place_line(p: &QueuePlace, now: &Zoned) -> String {
+pub(crate) fn place_line(p: &QueuePlace, now: &Time) -> String {
     let ahead = match p.ahead {
         1 => "1 job ahead".to_string(),
         a if a > 1 => format!("{a} jobs ahead"),
@@ -488,7 +488,7 @@ mod tests {
             &Delivery::default(),
             &none,
             None,
-            &crate::gotime::unix_local(300),
+            &Time::unix(300, 0).local(),
         );
         let checks = &post[post.find("| check |").unwrap()..];
         assert_eq!(checks.matches("\n| ").count(), 14, "{checks}");
@@ -540,7 +540,7 @@ mod tests {
             &Delivery::default(),
             &none,
             None,
-            &crate::gotime::unix_local(1100),
+            &Time::unix(1100, 0).local(),
         );
         for want in ["**Main CI running**", "| committed |", "| main CI |"] {
             assert!(post.contains(want), "post lacks {want:?}:\n{post}");
