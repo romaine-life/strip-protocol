@@ -1,0 +1,8 @@
+[package]
+name = "strip-protocol"
+version = "0.1.0"
+edition = "2024"
+description = "The Go package forgejo.romaine.life/romaine-life/strip-protocol in Rust; its parts follow (ATT-100)"
+license = "MIT"
+repository = "https://forgejo.romaine.life/romaine-life/strip-protocol"
+publish = false
