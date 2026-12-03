@@ -103,7 +103,8 @@ func note() records.Note {
 func target() records.Target {
 	t := records.Target{Repo: repo(), Needs: str(50, "forgejo.romaine.life/o/strip-protocol v0.1.5", "github.com/o/lib "+strings.Repeat("a", 40), "m v1"), ModPath: str(20),
 		QueueBumps: maybe(40), Tag: str(50, "v1.0.507"), ReleaseURL: str(40, "https://forgejo/o/r/releases/v1"), Since: when(70), Started: when(40), Run: str(20),
-		Retried: str(10), Reran: when(10), RerunWhy: str(10), Held: str(20, "Argo CD's infra-bootstrap's 8 apps"), Retook: str(10), Updated: str(10), Unreleased: str(20, "https://forgejo/run/9"),
+		Retried: str(10), Reran: when(10), RerunWhy: str(10), Held: str(20, "Argo CD's infra-bootstrap's 8 apps"), Delivered: str(30, "applied", "none"), DeliveredRun: str(30, "https://forgejo/o/r/actions/runs/12"),
+		Retook: str(10), Updated: str(10), Unreleased: str(20, "https://forgejo/run/9"),
 		Released: maybe(60), Followed: maybe(50), Deployed: maybe(50), Cluster: str(10), Applier: str(30, "homesvc/nas", "avatars/home"), Applied: maybe(50),
 		AppliedCommit: str(30, strings.Repeat("d", 40)), Applying: str(10), Tool: str(50, "at-home-tools", "tool"), Delivers: maybe(40), Job: str(30, records.JobDeliver),
 		Late: pick[int64](0, 0, 1800), Done: maybe(40)}

@@ -121,6 +121,10 @@ go_struct! {
         #[serde(skip_serializing_if = "String::is_empty")]
         pub held: String = "held" as "string",
         #[serde(skip_serializing_if = "String::is_empty")]
+        pub delivered: String = "delivered" as "string",
+        #[serde(skip_serializing_if = "String::is_empty")]
+        pub delivered_run: String = "deliveredRun" as "string",
+        #[serde(skip_serializing_if = "String::is_empty")]
         pub retook: String = "retook" as "string",
         #[serde(skip_serializing_if = "String::is_empty")]
         pub updated: String = "updated" as "string",
@@ -396,8 +400,10 @@ the step ends when every targeted PC has installed it, a PC pipeline-templates' 
             );
         }
         format!(
-            "the runs on {name}'s main publish a release carrying the change, or strip-owner starts its release \
-workflow where only a start runs it; when they pass with no release of it, its main CI stands for its release"
+            "the runs on {name}'s main publish a release carrying the change, or apply it, as each run's jobs report \
+(their delivered output), or strip-owner starts its release workflow where only a start runs it; when they pass \
+having released nothing of it, its main CI stands for its release; a failed run is carried only by a later run of \
+its workflow, on a commit holding the change, that delivered it"
         )
     }
 
@@ -435,6 +441,16 @@ passing only once each targeted PC's {} had taken it, a PC home-sync/checked-out
                     return format!(
                         "the run on {name}'s merge commit failed; strip-owner counted {} as its release, as running a commit that holds the change",
                         self.held
+                    );
+                }
+                if self.delivered == "applied" && self.needs.is_empty() {
+                    return format!(
+                        "the tofu apply in the run on {name}'s merge commit applied it, as that run's job reported"
+                    );
+                }
+                if self.delivered == "none" && self.needs.is_empty() {
+                    return format!(
+                        "the runs on {name}'s merge commit passed and reported nothing in the change to deliver"
                     );
                 }
                 format!(
@@ -816,6 +832,18 @@ impl Delivery {
                         n.release_run,
                         table_cell(&t.held)
                     ),
+                ));
+            } else if t.needs.is_empty() && t.delivered == "applied" && !t.delivered_run.is_empty()
+            {
+                // A run that applied the change says so, linked to the run whose job applied it (SO-4).
+                about.push(row(
+                    "main CI",
+                    format!("{name} [applied]({})", t.delivered_run),
+                ));
+            } else if t.needs.is_empty() && t.delivered == "none" && !t.delivered_run.is_empty() {
+                about.push(row(
+                    "main CI",
+                    format!("{name} [passed]({}), nothing to deliver", t.delivered_run),
                 ));
             } else if t.needs.is_empty() && !n.release_run.is_empty() {
                 about.push(row(
