@@ -146,3 +146,33 @@ func TestAFailedMainRunIsNeverCalledPassed(t *testing.T) {
 		t.Fatalf("a passed run: %q", post)
 	}
 }
+
+// A run on the merge commit that applied the change, or reported nothing in it to deliver,
+// is said as its job reported it, linked to that run, never as a bare "passed" (SO-4).
+func TestTheMainRunSaysWhatItDelivered(t *testing.T) {
+	none := func(string, string) int64 { return 0 }
+	applyRun := "https://forgejo/o/infra-bootstrap/actions/runs/490"
+	n := Note{Repo: "o/infra-bootstrap", URL: "https://pr/64", Merged: 100, Release: CheckPassed, ReleaseRun: "https://forgejo/o/infra-bootstrap/actions/runs/489"}
+	d := Delivery{Done: true, Targets: []Target{{Repo: "o/infra-bootstrap", Delivered: "applied", DeliveredRun: applyRun,
+		Released: true, Followed: true, Deployed: true, Applied: true, Done: true, Steps: []StepDone{{StageRelease, 200, 100}}}}}
+	post := d.Post(n, none, time.Unix(400, 0))
+	for _, want := range []string{
+		"| main CI | infra-bootstrap [applied](" + applyRun + ") |",
+		"| main CI infra-bootstrap | the tofu apply in the run on infra-bootstrap's merge commit applied it, as that run's job reported |",
+	} {
+		if !strings.Contains(post, want) {
+			t.Fatalf("%q lacks %q", post, want)
+		}
+	}
+
+	d.Targets[0].Delivered = "none"
+	post = d.Post(n, none, time.Unix(400, 0))
+	for _, want := range []string{
+		"| main CI | infra-bootstrap [passed](" + applyRun + "), nothing to deliver |",
+		"| main CI infra-bootstrap | the runs on infra-bootstrap's merge commit passed and reported nothing in the change to deliver |",
+	} {
+		if !strings.Contains(post, want) {
+			t.Fatalf("%q lacks %q", post, want)
+		}
+	}
+}

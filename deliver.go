@@ -57,9 +57,18 @@ type Target struct {
 	// RerunWhy is the reason it gave.
 	Reran    int64  `json:"reran,omitempty"`
 	RerunWhy string `json:"rerunWhy,omitempty"`
-	// Held is what holds the change where a run on the merge commit failed: a later run on
-	// its branch, on a commit holding the merge, or the cluster running such a commit (AGT-19).
+	// Held is what holds the change where a run on the merge commit failed: a later run of
+	// the same workflow on its branch, on a commit holding the merge, that delivered or, for a
+	// workflow that reports no delivery, passed (AGT-19, SO-4). A record from before SO-4 may
+	// name the cluster running such a commit, which no longer counts.
 	Held string `json:"held,omitempty"`
+	// Delivered is what the runs on the merge commit said they delivered, where no release
+	// carries the change: "applied" (a tofu apply ran), "none" (nothing in the change was
+	// theirs to deliver), or "" where they passed and reported nothing (a workflow that only
+	// checks); DeliveredRun is the page of the run that said it (pipeline-templates' delivered
+	// job output, SO-4).
+	Delivered    string `json:"delivered,omitempty"`
+	DeliveredRun string `json:"deliveredRun,omitempty"`
 	// Retook is the take-up PR that conflicted with main, which strip-owner started a
 	// new take-up over (PIPT-3).
 	Retook string `json:"retook,omitempty"`
@@ -311,8 +320,10 @@ func (t Target) releases() string {
 			"(" + t.deliveryJob() + ") and passes only once each targeted PC's " +
 			t.Installer() + " has taken the release, a PC home-sync/checked-out.json lists as away excepted"
 	}
-	return "the runs on " + name + "'s main publish a release carrying the change, or strip-owner starts its release " +
-		"workflow where only a start runs it; when they pass with no release of it, its main CI stands for its release"
+	return "the runs on " + name + "'s main publish a release carrying the change, or apply it, as each run's jobs report " +
+		"(their delivered output), or strip-owner starts its release workflow where only a start runs it; when they pass " +
+		"having released nothing of it, its main CI stands for its release; a failed run is carried only by a later run of " +
+		"its workflow, on a commit holding the change, that delivered it"
 }
 
 // did is what the target's finished step of stage did, as the delivered post's Claude
@@ -342,6 +353,10 @@ func (t Target) did(stage string) string {
 		case t.Held != "" && t.Needs == "":
 			return "the run on " + name + "'s merge commit failed; strip-owner counted " + t.Held +
 				" as its release, as running a commit that holds the change"
+		case t.Delivered == "applied" && t.Needs == "":
+			return "the tofu apply in the run on " + name + "'s merge commit applied it, as that run's job reported"
+		case t.Delivered == "none" && t.Needs == "":
+			return "the runs on " + name + "'s merge commit passed and reported nothing in the change to deliver"
 		}
 		return s + "the runs on " + name + "'s main passed without a release of it, so its main CI stands for its release"
 	case StageCluster:
@@ -630,6 +645,11 @@ func (d Delivery) Carried(n Note) [][2]string {
 			// post says the run failed and names what stood in, never "passed" for a run
 			// that failed (infra-bootstrap run 485, its apply failed, SO-4).
 			about = append(about, [2]string{"main CI", name + " [failed](" + n.ReleaseRun + "), in its place " + TableCell.Replace(t.Held)})
+		case t.Needs == "" && t.Delivered == "applied" && t.DeliveredRun != "":
+			// A run that applied the change says so, linked to the run whose job applied it (SO-4).
+			about = append(about, [2]string{"main CI", name + " [applied](" + t.DeliveredRun + ")"})
+		case t.Needs == "" && t.Delivered == "none" && t.DeliveredRun != "":
+			about = append(about, [2]string{"main CI", name + " [passed](" + t.DeliveredRun + "), nothing to deliver"})
 		case t.Needs == "" && n.ReleaseRun != "":
 			// A repo that publishes no release is delivered by the runs on its merge
 			// commit, so the post names that run, not a release it never makes (AGT-42).
