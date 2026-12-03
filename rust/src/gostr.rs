@@ -6,13 +6,9 @@ pub fn path_base(p: &str) -> String {
     gopath::unix::base(p)
 }
 
-/// Go's `strings.Cut`: before and after the first `sep`, and whether it was there.
-pub fn cut<'a>(s: &'a str, sep: &str) -> (&'a str, &'a str, bool) {
-    match s.find(sep) {
-        Some(i) => (&s[..i], &s[i + sep.len()..], true),
-        None => (s, "", false),
-    }
-}
+/// Go's `strings.Cut`: before and after the first `sep`, and whether it was there
+/// (gostrings', ATT-52; kept under this name for the crates that call it here).
+pub use gostrings::strings::cut;
 
 /// s in at most width characters, ending in … where it was cut.
 pub(crate) fn cut_width(s: &str, width: usize) -> String {

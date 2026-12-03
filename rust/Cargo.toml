@@ -15,9 +15,9 @@ name = "strip_protocol"
 # Go's encoding/json, byte for byte: the socket's JSON is shared with Go programs (ATT-99).
 gojson = { git = "https://forgejo.romaine.life/romaine-life/gojson", tag = "v0.1.0" }
 serde = { version = "1.0.229", features = ["derive"] }
-# Go's path/filepath and path.Base, and Go's %q: the house's ports of them (ATT-52).
+# Go's path/filepath and path.Base, Go's %q and strings.Cut: the house's ports of them (ATT-52).
 gopath = { git = "https://forgejo.romaine.life/romaine-life/gopath", tag = "v0.1.1" }
-gostrings = { git = "https://forgejo.romaine.life/romaine-life/gostrings", tag = "v0.1.2" }
+gostrings = { git = "https://forgejo.romaine.life/romaine-life/gostrings", tag = "v0.1.3" }
 # Times of day in this PC's zone, as Go's time.Local gives them.
 jiff = "0.2.38"
 # The socket is AF_UNIX on Windows too, which std has only on Unix.
