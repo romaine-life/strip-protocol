@@ -301,6 +301,7 @@ fn notice(input: &Value) -> Vec<String> {
             "claude" => x.claude(&op[1], &op[2]),
             "link" => x.row(&op[1], &link(&op[2], &i.url)),
             "code" => x.claude(&op[1], &code(&op[2])),
+            "said" => x.said(&op[1], &op[2]),
             _ => x,
         };
     }

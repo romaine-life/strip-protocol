@@ -306,7 +306,7 @@ func TestCompare(t *testing.T) {
 	for range 3000 {
 		in := noticeIn{Head: str(90, "Release failed"), Title: str(60, "Fix [the] box"), URL: str(80, "https://pr/7")}
 		for i := r.IntN(6); i > 0; i-- {
-			in.Ops = append(in.Ops, [3]string{pick("row", "text", "claude", "link", "code"), str(90, "commit", "run"), odd()})
+			in.Ops = append(in.Ops, [3]string{pick("row", "text", "claude", "link", "code", "said"), str(90, "commit", "run"), odd()})
 		}
 		for i := r.IntN(3); i > 0; i-- {
 			in.With = append(in.With, [2]string{str(90, "this step"), odd()})
@@ -328,6 +328,8 @@ func TestCompare(t *testing.T) {
 				x.Row(op[1], records.Link(op[2], in.URL))
 			case "code":
 				x.Claude(op[1], records.Code(op[2]))
+			case "said":
+				x.Said(op[1], op[2])
 			}
 		}
 		text := x.String()

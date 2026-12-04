@@ -1,6 +1,8 @@
 //! A Notice is a problem strip-owner tells a session of, which Nelson reads in the window as
 //! the system's report (ATC-155): a bold heading, then a table of facts, with no prose and
 //! no instruction; what only the session needs follows the for-claude comment (ATC-178).
+//! The post is in strip-owner's own words (SO-12): another program's words are said in the
+//! Claude rows, as are identifiers only programs use and commands.
 
 use crate::gostr::{link_text, one_line, plain, table_cell};
 use crate::note::Note;
@@ -49,6 +51,12 @@ impl Notice {
     pub fn text(self, key: &str, value: &str) -> Notice {
         self.row(key, &plain(value))
     }
+
+    /// Adds what another program said, source naming it, to the part only Claude needs, as
+    /// plain text: the post says in strip-owner's own words what happened (SO-12).
+    pub fn said(self, source: &str, text: &str) -> Notice {
+        self.claude(&format!("{source} said"), &plain(text))
+    }
 }
 
 /// rows with key's row added, unless value is empty: Go's addRow.
@@ -64,11 +72,15 @@ pub const FOR_CLAUDE: &str = "<!-- for-claude -->";
 
 impl std::fmt::Display for Notice {
     /// The notice as markdown: the heading and its table, then, where it has Claude rows,
-    /// the for-claude comment and their table.
+    /// the for-claude comment and their table. A notice with no rows is its heading alone,
+    /// not a heading over an empty table.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut b = String::new();
-        b.push_str(&format!("**{}**\n\n", self.head));
-        table(&mut b, &self.rows);
+        b.push_str(&format!("**{}**\n", self.head));
+        if !self.rows.is_empty() {
+            b.push('\n');
+            table(&mut b, &self.rows);
+        }
         if !self.claude.is_empty() {
             b.push_str(&format!("\n{FOR_CLAUDE}\n\n"));
             table(&mut b, &self.claude);

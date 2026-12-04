@@ -12,6 +12,13 @@ import (
 // comment, where the window keeps it behind the post Nelson reads (ATC-178). A session
 // hears a problem again whenever its text changes, so a notice names nothing that
 // changes with time.
+//
+// The post is in strip-owner's own words, for the person at the screen (SO-12): what
+// happened, to what, and what it waits for. Another program's words (an error, a
+// server's message, a PC's failure) never go in it: they are Said, in the Claude rows,
+// where the session reads them whole and Nelson sees them behind the click. Nor do
+// identifiers only programs use (a commit's hash, a session's id, a request's id) or a
+// command: those are Claude rows too. Leaks finds what breaks that rule.
 type Notice struct {
 	head   string
 	rows   [][2]string
@@ -57,17 +64,29 @@ func (x *Notice) Text(key, value string) *Notice {
 	return x.Row(key, plain.Replace(value))
 }
 
+// Said adds what another program said, source naming it ("Argo CD", "merge-queue",
+// "nelsonpc's at-update"), to the part only Claude needs, as plain text: the post says
+// in strip-owner's words what happened, and the words it came in are the session's to
+// read (SO-12).
+func (x *Notice) Said(source, text string) *Notice {
+	return x.Claude(source+" said", plain.Replace(text))
+}
+
 // ForClaude is the comment line a notice's Claude rows follow. at-claude draws only what
 // is above it, the post Nelson reads, and opens the whole message, this part included,
 // in the side panel on a click (ATC-178); other renderers hide the comment.
 const ForClaude = "<!-- for-claude -->"
 
 // String is the notice as markdown: the heading and its table, then, where it has
-// Claude rows, the for-claude comment and their table.
+// Claude rows, the for-claude comment and their table. A notice with no rows is its
+// heading alone, not a heading over an empty table.
 func (x *Notice) String() string {
 	var b strings.Builder
-	b.WriteString("**" + x.head + "**\n\n")
-	table(&b, x.rows)
+	b.WriteString("**" + x.head + "**\n")
+	if len(x.rows) > 0 {
+		b.WriteString("\n")
+		table(&b, x.rows)
+	}
 	if len(x.claude) > 0 {
 		b.WriteString("\n" + ForClaude + "\n\n")
 		table(&b, x.claude)

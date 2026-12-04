@@ -117,18 +117,20 @@ func TestATakeUpSaysWhoBumpsMain(t *testing.T) {
 }
 
 // A run on the merge commit that failed is never called passed: where something later
-// stood in for it as the release, the post says the run failed and names what stood in
-// (infra-bootstrap run 485, whose apply failed while Argo CD ran its apps, SO-4).
+// stood in for it as the release, the post says the run failed and a later one carried
+// the change, and the Claude rows name it (infra-bootstrap run 485, whose apply failed,
+// SO-4): its page and commit are the session's, not the post's (SO-12).
 func TestAFailedMainRunIsNeverCalledPassed(t *testing.T) {
 	none := func(string, string) int64 { return 0 }
 	run := "https://forgejo/o/infra-bootstrap/actions/runs/485"
+	stoodIn := "release.yml's run https://forgejo/o/infra-bootstrap/actions/runs/486 on 4f2a9c1, which delivered"
 	n := Note{Repo: "o/infra-bootstrap", URL: "https://pr/63", Merged: 100, Release: CheckFailed, ReleaseRun: run}
-	held := Delivery{Done: true, Targets: []Target{{Repo: "o/infra-bootstrap", Held: "Argo CD's infra-bootstrap's 8 apps",
+	held := Delivery{Done: true, Targets: []Target{{Repo: "o/infra-bootstrap", Held: stoodIn,
 		Released: true, Followed: true, Deployed: true, Applied: true, Done: true, Steps: []StepDone{{StageRelease, 200, 100}}}}}
 	post := held.Post(n, none, time.Unix(400, 0))
 	for _, want := range []string{
-		"| main CI | infra-bootstrap [failed](" + run + "), in its place Argo CD's infra-bootstrap's 8 apps |",
-		"| main CI infra-bootstrap | the run on infra-bootstrap's merge commit failed; strip-owner counted Argo CD's infra-bootstrap's 8 apps as its release",
+		"| main CI | infra-bootstrap [failed](" + run + "), a later run carried the change |",
+		"| main CI infra-bootstrap | the run on infra-bootstrap's merge commit failed; strip-owner counted " + stoodIn + " as its release",
 	} {
 		if !strings.Contains(post, want) {
 			t.Fatalf("%q lacks %q", post, want)
@@ -136,6 +138,9 @@ func TestAFailedMainRunIsNeverCalledPassed(t *testing.T) {
 	}
 	if strings.Contains(post, "passed") {
 		t.Fatalf("a failed run called passed: %q", post)
+	}
+	if leaks := Leaks(post); leaks != nil {
+		t.Fatalf("the post holds %q: %q", leaks, post)
 	}
 
 	n.Release = CheckPassed

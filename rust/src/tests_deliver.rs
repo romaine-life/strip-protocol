@@ -212,10 +212,12 @@ fn a_take_up_says_who_bumps_main() {
     assert!(!b.contains("queueBumps"), "{b}");
 }
 
-// A run on the merge commit that failed is never called passed (SO-4).
+// A run on the merge commit that failed is never called passed (SO-4), and the later run that
+// carried it is the Claude rows' (SO-12).
 #[test]
 fn a_failed_main_run_is_never_called_passed() {
     let run = "https://forgejo/o/infra-bootstrap/actions/runs/485";
+    let stood_in = "release.yml's run https://forgejo/o/infra-bootstrap/actions/runs/486 on 4f2a9c1, which delivered";
     let mut n = Note {
         repo: "o/infra-bootstrap".into(),
         url: "https://pr/63".into(),
@@ -228,7 +230,7 @@ fn a_failed_main_run_is_never_called_passed() {
         done: true,
         targets: vec![Target {
             repo: "o/infra-bootstrap".into(),
-            held: "Argo CD's infra-bootstrap's 8 apps".into(),
+            held: stood_in.into(),
             released: true,
             followed: true,
             deployed: true,
@@ -241,8 +243,10 @@ fn a_failed_main_run_is_never_called_passed() {
     };
     let post = held.post(&n, &none, &at(400));
     for want in [
-        format!("| main CI | infra-bootstrap [failed]({run}), in its place Argo CD's infra-bootstrap's 8 apps |"),
-        "| main CI infra-bootstrap | the run on infra-bootstrap's merge commit failed; strip-owner counted Argo CD's infra-bootstrap's 8 apps as its release".to_string(),
+        format!("| main CI | infra-bootstrap [failed]({run}), a later run carried the change |"),
+        format!(
+            "| main CI infra-bootstrap | the run on infra-bootstrap's merge commit failed; strip-owner counted {stood_in} as its release"
+        ),
     ] {
         assert!(post.contains(&want), "{post:?} lacks {want:?}");
     }
@@ -317,5 +321,73 @@ fn the_post_says_the_session_continues() {
     assert!(
         !post.contains("continues"),
         "{post:?} says a session continues that didn't choose to"
+    );
+}
+
+// The delivered post says a PC failed and leaves why to its Claude rows, as at-update said
+// it, and names an applied commit by what it did, linked, not by its hash (SO-12).
+#[test]
+fn the_delivered_post_says_what_happened_in_its_own_words() {
+    let n = Note {
+        repo: "o/tool".into(),
+        host: "forgejo.example".into(),
+        url: "https://pr/9".into(),
+        title: "Make it".into(),
+        merged: 100,
+        ..Note::default()
+    };
+    let d = Delivery {
+        done: true,
+        targets: vec![
+            Target {
+                repo: "o/tool".into(),
+                tag: "v1.0.2".into(),
+                release_url: "https://rel".into(),
+                tool: "tool".into(),
+                released: true,
+                done: true,
+                pcs: vec![
+                    PCResult {
+                        name: "nelsonpc".into(),
+                        version: "v1.0.2".into(),
+                        ..PCResult::default()
+                    },
+                    PCResult {
+                        name: "upstairspc".into(),
+                        failed:
+                            r"Copy-Item: access denied: C:\Program Files\tool.exe (exit status 1)"
+                                .to_string()
+                                + "\nmore",
+                        ..PCResult::default()
+                    },
+                ],
+                steps: vec![StepDone::new(STAGE_RELEASE, 200, 100)],
+                ..Target::default()
+            },
+            Target {
+                repo: "o/nas-backup".into(),
+                applier: "homesvc/nas".into(),
+                applied_commit: "4f2a9c1e0b7d55aa".into(),
+                released: true,
+                deployed: true,
+                applied: true,
+                done: true,
+                steps: vec![StepDone::new(STAGE_APPLY, 300, 0)],
+                ..Target::default()
+            },
+        ],
+        ..Delivery::default()
+    };
+    let post = d.post(&n, &none, &at(400));
+    for want in [
+        "| upstairspc | tool: failed |",
+        "| homesvc/nas | nas-backup [applied](https://forgejo.example/o/nas-backup/commit/4f2a9c1e0b7d55aa) |",
+        r"| upstairspc failed | Copy-Item: access denied: C:\\Program Files\\tool.exe (exit status 1) |",
+    ] {
+        assert!(post.contains(want), "{post:?} lacks {want:?}");
+    }
+    assert!(
+        !d.carried(&n).iter().any(|r| r[1].contains("access denied")),
+        "a PC's failure in the rows a remote wait shows"
     );
 }

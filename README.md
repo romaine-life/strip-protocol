@@ -9,7 +9,9 @@ claude-pane, the PR engine and the rest reach it with `Call`.
   `CIJob`/`CILoad`/`QueuedPR`, the stages and steps, and every request (`WaitRequest`,
   `OwnRequest`, `GiveRequest`, `ContinueRequest`, `ApprovalRequest`, `RerunRequest`...).
 - Notices: `Notice`, `NewNotice`, `Code`, `WithClaude`, `Link`, the form every strip message
-  takes.
+  takes. The post, what Nelson reads, is in strip-owner's own words: another program's words go
+  in the Claude rows with `Said`, as do hashes, ids and commands, and `Leaks` finds what breaks
+  that, for the tests of every library that words a post (SO-12).
 - The client: `Call`/`CallFor` over the socket at `SocketPath()`, `Hold` for a live hold,
   `Start` to start strip-owner when none answers, `Find`/`StartProgram` to find and start
   any house program where at-update installed it (its records in

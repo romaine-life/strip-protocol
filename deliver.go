@@ -132,7 +132,8 @@ type PCResult struct {
 // waited says the PC is still being waited for.
 func (r PCResult) waited() bool { return r.Version == "" && r.Failed == "" && !r.Away }
 
-// Result is the PC's result as the delivered post says it.
+// Result is the PC's result as the delivered post says it. Why a PC failed is at-update's
+// word, so the post says only that it failed, and the Claude rows say why (Failure, SO-12).
 func (r PCResult) Result(tool string) string {
 	runs := ""
 	if r.Runs != "" {
@@ -142,11 +143,20 @@ func (r PCResult) Result(tool string) string {
 	case r.Version != "":
 		return tool + " " + r.Version
 	case r.Failed != "":
-		return tool + ": failed" + runs + ": " + TableCell.Replace(cut(firstLine(r.Failed), prTitleWidth))
+		return tool + ": failed" + runs
 	case r.Away:
 		return tool + ": checked out" + runs
 	}
 	return tool + ": no word" + runs
+}
+
+// Failure is the Claude row saying why the PC failed, as it said, for a notice or the
+// delivered post; none for a PC that didn't fail.
+func (r PCResult) Failure() [][2]string {
+	if r.Failed == "" {
+		return nil
+	}
+	return [][2]string{{r.Name + " failed", plain.Replace(firstLine(r.Failed))}}
 }
 
 func firstLine(s string) string {
@@ -613,6 +623,14 @@ func (d Delivery) Post(n Note, usual func(repo, stage string) int64, now time.Ti
 	for _, r := range rows {
 		facts = addRow(facts, r.step, plain.Replace(does[r.step]))
 	}
+	// Why a PC failed, as it said, which the post's row for it leaves out (SO-12).
+	for _, t := range d.Targets {
+		for _, r := range t.PCs {
+			for _, f := range r.Failure() {
+				facts = addRow(facts, f[0], f[1])
+			}
+		}
+	}
 	if len(facts) > 0 {
 		b.WriteString("\n" + ForClaude + "\n\n")
 		table(&b, facts)
@@ -646,21 +664,19 @@ func (d Delivery) Carried(n Note) [][2]string {
 			about = append(about, [2]string{"release", name + ": none ([run](" + t.Unreleased + "))"})
 		case t.AppliedCommit != "":
 			// A repo applied without a release (homesvc on the NAS applying nas-backup's
-			// main) is delivered by that apply, so the post names the commit its applier
-			// runs, and the applier (AHT-177).
-			commit := t.AppliedCommit
-			if len(commit) > 7 {
-				commit = commit[:7]
-			}
+			// main) is delivered by that apply, so the post names the applier and links the
+			// commit it runs (AHT-177), by what it did rather than its hash (SO-12).
+			applied := "applied"
 			if n.Host != "" {
-				commit = "[" + commit + "](https://" + n.Host + "/" + t.Repo + "/commit/" + t.AppliedCommit + ")"
+				applied = "[applied](https://" + n.Host + "/" + t.Repo + "/commit/" + t.AppliedCommit + ")"
 			}
-			about = append(about, [2]string{t.applier(), name + " applied " + commit})
+			about = append(about, [2]string{t.applier(), name + " " + applied})
 		case t.Needs == "" && n.ReleaseRun != "" && t.Held != "":
 			// The run on its merge commit failed and something later stood in for it: the
-			// post says the run failed and names what stood in, never "passed" for a run
-			// that failed (infra-bootstrap run 485, its apply failed, SO-4).
-			about = append(about, [2]string{"main CI", name + " [failed](" + n.ReleaseRun + "), in its place " + TableCell.Replace(t.Held)})
+			// post says the run failed and a later one carried the change, never "passed"
+			// for a run that failed (infra-bootstrap run 485, its apply failed, SO-4). Which
+			// run, by its page and commit, is the Claude row's (SO-12).
+			about = append(about, [2]string{"main CI", name + " [failed](" + n.ReleaseRun + "), a later run carried the change"})
 		case t.Needs == "" && t.Delivered == "applied" && t.DeliveredRun != "":
 			// A run that applied the change says so, linked to the run whose job applied it (SO-4).
 			about = append(about, [2]string{"main CI", name + " [applied](" + t.DeliveredRun + ")"})

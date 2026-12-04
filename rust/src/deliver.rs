@@ -44,7 +44,8 @@ impl PCResult {
         self.version.is_empty() && self.failed.is_empty() && !self.away
     }
 
-    /// The PC's result as the delivered post says it.
+    /// The PC's result as the delivered post says it. Why a PC failed is at-update's word,
+    /// so the post says only that it failed, and the Claude rows say why (failure, SO-12).
     pub fn result(&self, tool: &str) -> String {
         let runs = if self.runs.is_empty() {
             String::new()
@@ -55,15 +56,24 @@ impl PCResult {
             return format!("{tool} {}", self.version);
         }
         if !self.failed.is_empty() {
-            return format!(
-                "{tool}: failed{runs}: {}",
-                table_cell(&cut_width(first_line(&self.failed), crate::PR_TITLE_WIDTH))
-            );
+            return format!("{tool}: failed{runs}");
         }
         if self.away {
             return format!("{tool}: checked out{runs}");
         }
         format!("{tool}: no word{runs}")
+    }
+
+    /// The Claude row saying why the PC failed, as it said, for a notice or the delivered
+    /// post; none for a PC that didn't fail.
+    pub fn failure(&self) -> Vec<[String; 2]> {
+        if self.failed.is_empty() {
+            return Vec::new();
+        }
+        vec![[
+            format!("{} failed", self.name),
+            plain(first_line(&self.failed)),
+        ]]
     }
 }
 
@@ -810,6 +820,14 @@ impl Delivery {
                 .unwrap_or_default();
             add_row(&mut facts, &r.step, &plain(did));
         }
+        // Why a PC failed, as it said, which the post's row for it leaves out (SO-12).
+        for t in &self.targets {
+            for r in &t.pcs {
+                for f in r.failure() {
+                    add_row(&mut facts, &f[0], &f[1]);
+                }
+            }
+        }
         if !facts.is_empty() {
             b.push_str(&format!("\n{FOR_CLAUDE}\n\n"));
             table(&mut b, &facts);
@@ -837,21 +855,23 @@ impl Delivery {
                     format!("{name}: none ([run]({}))", t.unreleased),
                 ));
             } else if !t.applied_commit.is_empty() {
-                let mut commit = short(&t.applied_commit, 7).to_string();
+                // The applier and the commit it runs, linked, by what it did rather than its
+                // hash (SO-12).
+                let mut applied = "applied".to_string();
                 if !n.host.is_empty() {
-                    commit = format!(
-                        "[{commit}](https://{}/{}/commit/{})",
+                    applied = format!(
+                        "[applied](https://{}/{}/commit/{})",
                         n.host, t.repo, t.applied_commit
                     );
                 }
-                about.push(row(&t.applier_name(), format!("{name} applied {commit}")));
+                about.push(row(&t.applier_name(), format!("{name} {applied}")));
             } else if t.needs.is_empty() && !n.release_run.is_empty() && !t.held.is_empty() {
+                // Which later run carried it, by its page and commit, is the Claude row's.
                 about.push(row(
                     "main CI",
                     format!(
-                        "{name} [failed]({}), in its place {}",
-                        n.release_run,
-                        table_cell(&t.held)
+                        "{name} [failed]({}), a later run carried the change",
+                        n.release_run
                     ),
                 ));
             } else if t.needs.is_empty() && t.delivered == "applied" && !t.delivered_run.is_empty()
