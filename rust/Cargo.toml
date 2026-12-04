@@ -16,13 +16,13 @@ name = "strip_protocol"
 gojson = { git = "https://forgejo.romaine.life/romaine-life/gojson", tag = "v0.1.0" }
 serde = { version = "1.0.229", features = ["derive"] }
 # Go's path/filepath and path.Base, Go's %q and strings.Cut: the house's ports of them (ATT-52).
-gopath = { git = "https://forgejo.romaine.life/romaine-life/gopath", tag = "v0.1.1" }
-gostrings = { git = "https://forgejo.romaine.life/romaine-life/gostrings", tag = "v0.1.3" }
+gopath = { git = "https://forgejo.romaine.life/romaine-life/gopath", tag = "v0.1.3" }
+gostrings = { git = "https://forgejo.romaine.life/romaine-life/gostrings", tag = "v0.1.4" }
 # Go's time package: times of day in this PC's zone as Go's Windows time.Local gives them,
 # Durations, and a process's start as a Go time.Time.
 gotime = { git = "https://forgejo.romaine.life/romaine-life/gotime", tag = "v0.1.4" }
 # Go's os.UserHomeDir and os.UserCacheDir, worded as Go's when the environment lacks them.
-goos = { git = "https://forgejo.romaine.life/romaine-life/goos", tag = "v0.1.5" }
+goos = { git = "https://forgejo.romaine.life/romaine-life/goos", tag = "v0.1.6" }
 # The socket is AF_UNIX on Windows too, which std has only on Unix.
 socket2 = { version = "0.6", features = ["all"] }
 
