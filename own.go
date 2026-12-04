@@ -6,10 +6,13 @@ type OwnRequest struct {
 	Session string `json:"session"`
 }
 
-// ContinueRequest is `strip-owner continue`: the session goes on once its PRs land
-// (ATC-295). strip-owner wakes it once they all have, with every release record together,
-// and leaves their work package open. The session chooses it; nobody approves it.
+// ContinueRequest is `strip-owner continue <PR>`: the session goes on once the PR Note
+// names lands (ATC-295), a PR it handed over and still in flight, so a continue never
+// outlives what it was for (SES-465). strip-owner wakes it once every PR it named has
+// landed, with their release records together, and leaves their work package open. The
+// session chooses it; nobody approves it.
 type ContinueRequest struct {
+	Note    Note   `json:"note"`
 	Session string `json:"session"`
 }
 
