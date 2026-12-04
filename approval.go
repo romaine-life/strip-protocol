@@ -21,13 +21,9 @@ const (
 // session's to ask (kb scoped-grants-start-from-refused-command).
 const ApprovalScoped = "scoped"
 
-// ApprovalContinue asks to go on after the session's PRs land (AGT-83): approved, it is
-// woken once they all have, with every release record together, and their work package
-// is left open (land.go). It grants nothing past owner-guard, and lasts until that wake.
-const ApprovalContinue = "continue"
-
-// ApprovalKinds are the kinds a session may ask for.
-var ApprovalKinds = []string{ApprovalScoped, ApprovalAzure, ApprovalContinue}
+// ApprovalKinds are the kinds a session may ask for. Going on after its PRs land was one
+// (AGT-83) until a session chose it itself (ContinueRequest, ATC-295).
+var ApprovalKinds = []string{ApprovalScoped, ApprovalAzure}
 
 // BreakGlassRefused is what a session asking for break-glass hears.
 const BreakGlassRefused = "break-glass is Nelson's to give; ask for the scope owner-guard's refusal names: --kind scoped --scope ..."
@@ -67,8 +63,6 @@ func (r ApprovalRequest) Check() error {
 		return errors.New("--reason says what the grant is for, shown to Nelson")
 	case len(r.Reason) > approvalReasonMost:
 		return fmt.Errorf("--reason is %d bytes; keep it under %d", len(r.Reason), approvalReasonMost)
-	case r.Kind == ApprovalContinue && r.Minutes != 0:
-		return errors.New("a continue request lasts until this session's PRs have all landed: it takes no --minutes")
 	case r.Minutes < 0 || r.Minutes > 480:
 		return fmt.Errorf("--minutes is 15 to 480, not %d", r.Minutes)
 	}

@@ -40,8 +40,8 @@ mod tests_redial;
 
 pub use apply::{apply_job, ci_state, job_path};
 pub use approval::{
-    APPROVAL_AZURE, APPROVAL_BREAK_GLASS, APPROVAL_CONTINUE, APPROVAL_KINDS, APPROVAL_SCOPED,
-    ApprovalRequest, BREAK_GLASS_REFUSED,
+    APPROVAL_AZURE, APPROVAL_BREAK_GLASS, APPROVAL_KINDS, APPROVAL_SCOPED, ApprovalRequest,
+    BREAK_GLASS_REFUSED,
 };
 pub use ciload::{CIJob, CILoad, CIRunner, QueuePlace, QueuedPR, platform_of, takes};
 pub use client::{

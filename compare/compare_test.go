@@ -348,7 +348,7 @@ func TestCompare(t *testing.T) {
 		add("clock", [2]int64{at, nw}, records.ClockAt(at, now(nw)))
 	}
 	for range 3000 {
-		a := records.ApprovalRequest{Session: str(80, "s"), Kind: str(90, records.ApprovalScoped, records.ApprovalAzure, records.ApprovalContinue, records.ApprovalBreakGlass), Scope: str(40, "ssh upstairspc", "cluster", " "), Reason: pick("why", " ", "", strings.Repeat("x", 500), strings.Repeat("é", 251), odd()),
+		a := records.ApprovalRequest{Session: str(80, "s"), Kind: str(90, records.ApprovalScoped, records.ApprovalAzure, "continue", records.ApprovalBreakGlass), Scope: str(40, "ssh upstairspc", "cluster", " "), Reason: pick("why", " ", "", strings.Repeat("x", 500), strings.Repeat("é", 251), odd()),
 			Minutes: pick(0, 15, 30, 480, 481, -1)}
 		add("approval", a, errText(a.Check()))
 	}

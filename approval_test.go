@@ -9,7 +9,6 @@ func TestAnApprovalRequestIsChecked(t *testing.T) {
 	for _, ok := range []ApprovalRequest{
 		{Session: "s", Kind: ApprovalScoped, Scope: "ssh upstairspc", Reason: "why", Minutes: 30},
 		{Session: "s", Kind: ApprovalAzure, Reason: "why"},
-		{Session: "s", Kind: ApprovalContinue, Reason: "why"},
 	} {
 		if err := ok.Check(); err != nil {
 			t.Errorf("%+v: %v", ok, err)
@@ -18,6 +17,7 @@ func TestAnApprovalRequestIsChecked(t *testing.T) {
 	for name, r := range map[string]ApprovalRequest{
 		"no session":        {Kind: ApprovalScoped, Scope: "cluster", Reason: "why"},
 		"another kind":      {Session: "s", Kind: "root", Reason: "why"},
+		"continue":          {Session: "s", Kind: "continue", Reason: "why"}, // strip-owner continue now (ATC-295)
 		"no scope":          {Session: "s", Kind: ApprovalScoped, Scope: " ", Reason: "why"},
 		"a scope elsewhere": {Session: "s", Kind: ApprovalAzure, Scope: "cluster", Reason: "why"},
 		"no reason":         {Session: "s", Kind: ApprovalAzure, Reason: " "},

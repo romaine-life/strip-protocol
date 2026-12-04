@@ -13,11 +13,9 @@ pub const APPROVAL_AZURE: &str = "azure-access";
 /// session's to ask.
 pub const APPROVAL_SCOPED: &str = "scoped";
 
-/// Asks to go on after the session's PRs land (AGT-83).
-pub const APPROVAL_CONTINUE: &str = "continue";
-
-/// The kinds a session may ask for.
-pub const APPROVAL_KINDS: [&str; 3] = [APPROVAL_SCOPED, APPROVAL_AZURE, APPROVAL_CONTINUE];
+/// The kinds a session may ask for. Going on after its PRs land was one (AGT-83) until a
+/// session chose it itself ([`crate::ContinueRequest`], ATC-295).
+pub const APPROVAL_KINDS: [&str; 2] = [APPROVAL_SCOPED, APPROVAL_AZURE];
 
 /// What a session asking for break-glass hears.
 pub const BREAK_GLASS_REFUSED: &str = "break-glass is Nelson's to give; ask for the scope owner-guard's refusal names: --kind scoped --scope ...";
@@ -78,9 +76,6 @@ impl ApprovalRequest {
                 self.reason.len()
             ));
         }
-        if self.kind == APPROVAL_CONTINUE && self.minutes != 0 {
-            return Err("a continue request lasts until this session's PRs have all landed: it takes no --minutes".to_string());
-        }
         if self.minutes < 0 || self.minutes > 480 {
             return Err(format!("--minutes is 15 to 480, not {}", self.minutes));
         }
@@ -107,7 +102,6 @@ mod tests {
         for ok in [
             r("s", APPROVAL_SCOPED, "ssh upstairspc", "why", 30),
             r("s", APPROVAL_AZURE, "", "why", 0),
-            r("s", APPROVAL_CONTINUE, "", "why", 0),
         ] {
             assert_eq!(ok.check(), Ok(()), "{ok:?}");
         }
@@ -115,6 +109,8 @@ mod tests {
         for (name, req) in [
             ("no session", r("", APPROVAL_SCOPED, "cluster", "why", 0)),
             ("another kind", r("s", "root", "", "why", 0)),
+            // strip-owner continue now (ATC-295).
+            ("continue", r("s", "continue", "", "why", 0)),
             ("no scope", r("s", APPROVAL_SCOPED, " ", "why", 0)),
             (
                 "a scope elsewhere",
