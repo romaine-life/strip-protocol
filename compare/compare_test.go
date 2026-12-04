@@ -121,7 +121,7 @@ func target() records.Target {
 }
 
 func delivery() records.Delivery {
-	d := records.Delivery{Done: maybe(50), Applied: maybe(20), Ticket: str(40, "https://openproject/wp/ATT-100"), Quiet: maybe(20)}
+	d := records.Delivery{Done: maybe(50), Applied: maybe(20), Ticket: str(40, "https://openproject/wp/ATT-100"), Quiet: maybe(20), Continues: maybe(20)}
 	for i := r.IntN(4); i > 0; i-- {
 		d.Targets = append(d.Targets, target())
 	}

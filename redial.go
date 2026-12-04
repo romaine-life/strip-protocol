@@ -40,9 +40,10 @@ var repeatable = map[string]bool{
 	"account-reading": true,
 	// Keyed, so a second finds the first's work done: note writes the PR's row as read,
 	// land marks a PR for landing once and claims it only if nobody owns it, own claims
-	// only a PR nobody owns, remote-wait adds the session to the PR's waiters once, and
-	// account keeps a reading only if it is newer than the one held.
-	"note": true, "land": true, "own": true, "remote-wait": true, "account": true,
+	// only a PR nobody owns, remote-wait adds the session to the PR's waiters once,
+	// continue marks the session as going on once, and account keeps a reading only if it
+	// is newer than the one held.
+	"note": true, "land": true, "own": true, "remote-wait": true, "continue": true, "account": true,
 	// Asks strip-owner to look again.
 	"changed": true, "check-hold": true,
 	// A hold lasts as long as its connection, so it went with the one that dropped.

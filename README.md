@@ -7,7 +7,7 @@ claude-pane, the PR engine and the rest reach it with `Call`.
 
 - The message and state types: `Note`, `Target`, `Delivery`, `Timing`, the `Check` states,
   `CIJob`/`CILoad`/`QueuedPR`, the stages and steps, and every request (`WaitRequest`,
-  `OwnRequest`, `GiveRequest`, `ApprovalRequest`, `RerunRequest`...).
+  `OwnRequest`, `GiveRequest`, `ContinueRequest`, `ApprovalRequest`, `RerunRequest`...).
 - Notices: `Notice`, `NewNotice`, `Code`, `WithClaude`, `Link`, the form every strip message
   takes.
 - The client: `Call`/`CallFor` over the socket at `SocketPath()`, `Hold` for a live hold,
@@ -19,7 +19,7 @@ claude-pane, the PR engine and the rest reach it with `Call`.
 - Restarts: a call whose connection drops before its answer, as when strip-owner restarts
   under it, dials again (starting strip-owner where the caller may) and asks again, for up
   to `RestartWithin` (2 minutes) after the drop. Reads, waits (`wait`, `WaitWake`), holds and
-  the keyed writes (`note`, `land`, `own`, `remote-wait`, `account`, `changed`,
+  the keyed writes (`note`, `land`, `own`, `remote-wait`, `continue`, `account`, `changed`,
   `check-hold`) are asked again; `give`, `save`, `ask`, `approval`, `rerun` and `stop` fail
   instead, saying whether they happened is unknown. A wait asked again ends with the new
   strip-owner's count, so its caller reads and waits again. An answer, an error answer

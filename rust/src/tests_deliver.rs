@@ -284,3 +284,38 @@ fn took_is_said_as_go_says_it() {
         assert_eq!(crate::took(s), want, "{s}");
     }
 }
+
+// A session that chose to go on after landing is said in the post's table, which Nelson
+// reads in its wake; any other post says nothing of it (ATC-295).
+#[test]
+fn the_post_says_the_session_continues() {
+    let n = Note {
+        repo: "o/r".into(),
+        url: "https://pr/9".into(),
+        merged: 100,
+        ..Note::default()
+    };
+    let mut d = Delivery {
+        done: true,
+        ticket: "https://op/wp/ATC-295".into(),
+        continues: true,
+        ..Delivery::default()
+    };
+    let post = d.post(&n, &none, &at(400));
+    assert!(
+        post.contains("| continues | session woken once its PRs land; ticket left open |"),
+        "{post:?} doesn't say the session continues"
+    );
+    d.ticket = String::new();
+    let post = d.post(&n, &none, &at(400));
+    assert!(
+        post.contains("| continues | session woken once its PRs land |"),
+        "{post:?} doesn't say the session continues"
+    );
+    d.continues = false;
+    let post = d.post(&n, &none, &at(400));
+    assert!(
+        !post.contains("continues"),
+        "{post:?} says a session continues that didn't choose to"
+    );
+}

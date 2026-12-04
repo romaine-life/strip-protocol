@@ -176,3 +176,22 @@ func TestTheMainRunSaysWhatItDelivered(t *testing.T) {
 		}
 	}
 }
+
+// A session that chose to go on after landing is said in the post's table, which Nelson
+// reads in its wake; any other post says nothing of it (ATC-295).
+func TestThePostSaysTheSessionContinues(t *testing.T) {
+	none := func(string, string) int64 { return 0 }
+	n := Note{Repo: "o/r", URL: "https://pr/9", Merged: 100}
+	d := Delivery{Done: true, Ticket: "https://op/wp/ATC-295", Continues: true}
+	if post := d.Post(n, none, time.Unix(400, 0)); !strings.Contains(post, "| continues | session woken once its PRs land; ticket left open |") {
+		t.Fatalf("%q doesn't say the session continues", post)
+	}
+	d.Ticket = ""
+	if post := d.Post(n, none, time.Unix(400, 0)); !strings.Contains(post, "| continues | session woken once its PRs land |") {
+		t.Fatalf("%q doesn't say the session continues", post)
+	}
+	d.Continues = false
+	if post := d.Post(n, none, time.Unix(400, 0)); strings.Contains(post, "continues") {
+		t.Fatalf("%q says a session continues that didn't choose to", post)
+	}
+}

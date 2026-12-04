@@ -588,9 +588,24 @@ go_struct! {
         /// The work package the PR's description links, read once it is delivered.
         #[serde(skip_serializing_if = "String::is_empty")]
         pub ticket: String = "ticket" as "string",
-        /// Delivered without waking its session, which hadn't asked to continue (AGT-83).
+        /// Delivered without waking its session, which hadn't chosen to continue (AGT-83,
+        /// ATC-295).
         #[serde(skip_serializing_if = "omit::bool")]
         pub quiet: bool = "quiet" as "bool",
+        /// Its session chose to go on after landing (ATC-295): it is woken once its PRs
+        /// have all landed, and the work package is left open. The post says so.
+        #[serde(skip_serializing_if = "omit::bool")]
+        pub continues: bool = "continues" as "bool",
+    }
+}
+
+/// The post's row for a session that chose to go on after landing: it is woken, and the
+/// work package, if the PR links one, stays open for it.
+fn continues_row(ticket: bool) -> &'static str {
+    if ticket {
+        "session woken once its PRs land; ticket left open"
+    } else {
+        "session woken once its PRs land"
     }
 }
 
@@ -675,6 +690,13 @@ impl Delivery {
             about.push([
                 "ticket".to_string(),
                 format!("[{}]({})", path_base(&self.ticket), self.ticket),
+            ]);
+        }
+        if self.continues {
+            // The session chose to go on after landing (ATC-295), which Nelson sees here.
+            about.push([
+                "continues".to_string(),
+                continues_row(!self.ticket.is_empty()).to_string(),
             ]);
         }
 

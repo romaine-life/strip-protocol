@@ -5,7 +5,7 @@
 //! and read the same records; notices and posts are the Go's words byte for byte (ATT-100).
 //!
 //! - The records: [`Note`], [`Check`], [`Target`], [`Delivery`], [`Timing`], [`CILoad`] and
-//!   the requests over the wire ([`WaitRequest`], [`OwnRequest`], [`GiveRequest`],
+//!   the requests over the wire ([`WaitRequest`], [`OwnRequest`], [`GiveRequest`], [`ContinueRequest`],
 //!   [`ApprovalRequest`], [`RerunRequest`], ...).
 //! - Notices and posts: [`Notice`], [`new_notice`], [`with_claude`], [`link`], [`code`],
 //!   [`Delivery::post`], [`headed_hold_post`].
@@ -74,9 +74,9 @@ pub use note::{
 pub use notice::{FOR_CLAUDE, Notice, code, link, new_notice, with_claude};
 pub use timing::{STAGE_CI, STAGE_RELEASE, STAGE_TOTAL, Timing, WHOLE_PR, finished};
 pub use wire::{
-    AccountReading, AskRequest, ConversationRef, GiveRequest, HoldRequest, Mark, OwnRequest,
-    RemoteWaitRequest, Request, RerunRequest, Response, SaveRequest, WORK_PACKAGES, WaitRequest,
-    head_title,
+    AccountReading, AskRequest, ContinueRequest, ConversationRef, GiveRequest, HoldRequest, Mark,
+    OwnRequest, RemoteWaitRequest, Request, RerunRequest, Response, SaveRequest, WORK_PACKAGES,
+    WaitRequest, head_title,
 };
 
 /// How much of a PR's title a post shows.

@@ -430,9 +430,12 @@ type Delivery struct {
 	Applied bool     `json:"applied,omitempty"` // a GitHub merge's Terraform apply passed
 	// Ticket is the work package the PR's description links, read once it is delivered.
 	Ticket string `json:"ticket,omitempty"`
-	// Quiet says it was delivered without waking its session, which hadn't asked to
-	// continue (AGT-83): its window is alerted instead, once its last PR lands.
+	// Quiet says it was delivered without waking its session, which hadn't chosen to
+	// continue (AGT-83, ATC-295): its window is alerted instead, once its last PR lands.
 	Quiet bool `json:"quiet,omitempty"`
+	// Continues says its session chose to go on after landing (ATC-295): it is woken once
+	// its PRs have all landed, and the work package is left open. The post says so.
+	Continues bool `json:"continues,omitempty"`
 }
 
 // Open says the delivery is still being followed.
@@ -514,6 +517,10 @@ func (d Delivery) Post(n Note, usual func(repo, stage string) int64, now time.Ti
 	about = append(about, [2]string{what, pr})
 	if d.Ticket != "" {
 		about = append(about, [2]string{"ticket", "[" + path.Base(d.Ticket) + "](" + d.Ticket + ")"})
+	}
+	if d.Continues {
+		// The session chose to go on after landing (ATC-295), which Nelson sees here.
+		about = append(about, [2]string{"continues", continuesRow(d.Ticket != "")})
 	}
 
 	type row struct {
@@ -611,6 +618,15 @@ func (d Delivery) Post(n Note, usual func(repo, stage string) int64, now time.Ti
 		table(&b, facts)
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// continuesRow is the post's row for a session that chose to go on after landing: it is
+// woken, and the work package, if the PR links one, stays open for it.
+func continuesRow(ticket bool) string {
+	if ticket {
+		return "session woken once its PRs land; ticket left open"
+	}
+	return "session woken once its PRs land"
 }
 
 // carried is what carries the change, as the delivered post's rows key it: each release,

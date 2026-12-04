@@ -297,7 +297,7 @@ fn read_answer(conn: &Conn, path: &str) -> Result<Response, ExchangeError> {
 }
 
 /// Every method strip-owner takes a second time as it took the first (redial.go).
-const REPEATABLE: [&str; 16] = [
+const REPEATABLE: [&str; 17] = [
     "mark",
     "wait",
     "wake",
@@ -310,6 +310,7 @@ const REPEATABLE: [&str; 16] = [
     "land",
     "own",
     "remote-wait",
+    "continue",
     "account",
     "changed",
     "check-hold",

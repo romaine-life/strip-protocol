@@ -106,6 +106,15 @@ go_struct! {
 }
 
 go_struct! {
+    /// `strip-owner continue`: the session goes on once its PRs land (ATC-295). strip-owner
+    /// wakes it once they all have, with every release record together, and leaves their
+    /// work package open. The session chooses it; nobody approves it.
+    pub struct ContinueRequest as "records.ContinueRequest" {
+        pub session: String = "session" as "string",
+    }
+}
+
+go_struct! {
     /// The owner, From, giving a PR's landing to To, "" to free it.
     pub struct GiveRequest as "records.GiveRequest" {
         pub note: Note = "note" as "records.Note",
