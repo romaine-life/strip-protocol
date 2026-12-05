@@ -11,13 +11,14 @@ import (
 	"strings"
 )
 
-// Find is the path of the house program name ("strip-owner", "tmux-strip"), where the
+// Find is the path of the house program name ("strip-owner", "strip"), where the
 // house says it is installed, never where the caller happens to be: each app has a
 // folder of its own, and a program moves between apps as it gets a release of its own
 // (AHT-231), so it is first looked for in every app's current folder that at-update has
 // registered (registeredDir), then on this process's PATH. The records come first
 // because they are always current: a long-running process holds the PATH it started
-// with, from before an app it needs was installed. On Windows name gets .exe.
+// with, from before an app it needs was installed. On Windows name gets .exe. A role of
+// the world is never found this way: RoleStart runs it from this build's ordos.exe.
 func Find(name string) (string, error) { return find(name, registeredDir()) }
 
 // registeredDir is at-update's records, one <app>.json per installed app, each with

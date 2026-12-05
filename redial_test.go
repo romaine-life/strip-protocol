@@ -1,15 +1,22 @@
 package records
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
+
+	at "forgejo.romaine.life/ordos/language/gen/go"
+	"forgejo.romaine.life/ordos/language/gen/go/worldtest"
+	"google.golang.org/protobuf/proto"
 )
 
 // fakeOwner is a strip-owner on the test's socket: answer decides what each request
@@ -24,8 +31,45 @@ type fakeOwner struct {
 	heard  chan Request
 }
 
-// testSocket points this test's calls at a socket of its own, with strip-owner never
-// started for real and a short restart allowance.
+// testWorld is the fake world the test's owner signals in once it listens, as strip-owner
+// serve does in at; testSocket makes it.
+var testWorld *worldtest.Fake
+
+var testWorlds atomic.Int32
+
+// fakeOwnerWorld is a world of the test's own standing for the owner's, at: starting the
+// owner answers with an instance and starts nothing (the test listens itself), and every
+// request is answered by answer first when it isn't nil.
+func fakeOwnerWorld(t *testing.T, answer worldtest.Answer) *worldtest.Fake {
+	t.Helper()
+	name := fmt.Sprintf("strip-protocol-test-%d-%d", os.Getpid(), testWorlds.Add(1))
+	fake := worldtest.Listen(t, name, func(m proto.Message, c *at.CallerFacts) (proto.Message, error) {
+		if answer != nil {
+			if got, err := answer(m, c); got != nil || err != nil {
+				return got, err
+			}
+		}
+		if _, ok := m.(*at.RoleStart); ok {
+			return &at.RoleInstance{Id: 1, Role: "strip-owner"}, nil
+		}
+		return nil, nil
+	})
+	before, world := ownerWorld, testWorld
+	t.Cleanup(func() { ownerWorld, testWorld = before, world })
+	ownerWorld, testWorld = namedWorld(name), fake
+	return fake
+}
+
+// namedWorld is ownerWorld as the world named name, whatever world the caller runs in.
+func namedWorld(name string) func(context.Context) (*at.World, string, error) {
+	return func(ctx context.Context) (*at.World, string, error) {
+		w, err := at.Connect(ctx, name)
+		return w, name, err
+	}
+}
+
+// testSocket points this test's calls at a socket of its own and the owner's world at a
+// fake (fakeOwnerWorld), with a short restart allowance.
 func testSocket(t *testing.T, within time.Duration) {
 	t.Helper()
 	base, err := os.MkdirTemp("", "rd")
@@ -37,10 +81,9 @@ func testSocket(t *testing.T, within time.Duration) {
 	if err := os.MkdirAll(Dir(), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	start, attempts, restart := startOwner, dialAttempts, RestartWithin
-	t.Cleanup(func() { startOwner, dialAttempts, RestartWithin = start, attempts, restart })
-	startOwner = func() error { return nil }
-	dialAttempts = 4
+	fakeOwnerWorld(t, nil)
+	restart := RestartWithin
+	t.Cleanup(func() { RestartWithin = restart })
 	RestartWithin = within
 }
 
@@ -53,6 +96,10 @@ func listenOwner(t *testing.T, answer func(o *fakeOwner, c net.Conn, r Request))
 	}
 	o := &fakeOwner{t: t, l: l, answer: answer, heard: make(chan Request, 16)}
 	t.Cleanup(o.stop)
+	// Listening, it says so in its world, as strip-owner serve does.
+	if testWorld != nil {
+		testWorld.Emit(&at.ChannelSignalled{Channel: OwnerChannel})
+	}
 	go func() {
 		for {
 			c, err := l.Accept()
@@ -131,7 +178,7 @@ func TestAWaitSurvivesARestart(t *testing.T) {
 		}
 	})
 	var m Mark
-	if err := Call("mark", "romaine-life/pr", &m); err != nil || m.Seq != 7 {
+	if err := Call("mark", "ordos/pr", &m); err != nil || m.Seq != 7 {
 		t.Fatalf("mark: %v %v", m, err)
 	}
 	first.await(t)
@@ -142,7 +189,7 @@ func TestAWaitSurvivesARestart(t *testing.T) {
 	done := make(chan result, 1)
 	go func() {
 		var seq uint64
-		err := CallFor(time.Minute, "wait", WaitRequest{Repo: "romaine-life/pr", Seq: 7, Seconds: 60}, &seq)
+		err := CallFor(time.Minute, "wait", WaitRequest{Repo: "ordos/pr", Seq: 7, Seconds: 60}, &seq)
 		done <- result{seq, err}
 	}()
 	if r := first.await(t); r.Method != "wait" {
@@ -168,7 +215,7 @@ func TestAWaitSurvivesARestart(t *testing.T) {
 	}
 	r := second.await(t)
 	var repo string
-	if r.Method != "mark" || json.Unmarshal(r.Params, &repo) != nil || repo != "romaine-life/pr" {
+	if r.Method != "mark" || json.Unmarshal(r.Params, &repo) != nil || repo != "ordos/pr" {
 		t.Fatalf("the new owner was asked %s %s, not the repo's mark", r.Method, r.Params)
 	}
 }
@@ -231,7 +278,7 @@ func TestAHoldIsHeldAgainAfterARestart(t *testing.T) {
 func TestAStateChangeThatDropsIsNotAskedTwice(t *testing.T) {
 	testSocket(t, 10*time.Second)
 	o := listenOwner(t, func(o *fakeOwner, c net.Conn, r Request) { c.Close() })
-	err := Call("give", GiveRequest{Note: Note{Repo: "romaine-life/pr", Number: 1}, From: "a", To: "b"}, nil)
+	err := Call("give", GiveRequest{Note: Note{Repo: "ordos/pr", Number: 1}, From: "a", To: "b"}, nil)
 	if err == nil {
 		t.Fatal("a give whose connection dropped worked")
 	}
@@ -252,7 +299,7 @@ func TestAnOwnerThatNeverComesBackFailsAtTheDeadline(t *testing.T) {
 	errs := make(chan error, 1)
 	began := time.Now()
 	go func() {
-		errs <- CallFor(time.Minute, "wait", WaitRequest{Repo: "romaine-life/pr", Seq: 1, Seconds: 60}, nil)
+		errs <- CallFor(time.Minute, "wait", WaitRequest{Repo: "ordos/pr", Seq: 1, Seconds: 60}, nil)
 	}()
 	o.await(t)
 	o.stop()
@@ -285,7 +332,7 @@ func TestAnErrorAnswerIsNotAskedAgain(t *testing.T) {
 			json.NewEncoder(c).Encode(Response{Error: "a PR record needs its URL"})
 		}
 	})
-	err := Call("note", Note{Repo: "romaine-life/pr", Number: 1}, nil)
+	err := Call("note", Note{Repo: "ordos/pr", Number: 1}, nil)
 	if err == nil || err.Error() != "a PR record needs its URL" {
 		t.Fatalf("the call said %v, not the owner's answer", err)
 	}

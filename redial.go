@@ -13,19 +13,15 @@ import (
 // A call's connection drops when strip-owner restarts under it, as each of its own
 // releases restarts it: the old process exits with every connection still open, and the
 // caller reads EOF, a reset ("forcibly closed by the remote host") or a broken pipe. The
-// client then dials again, starting strip-owner as connect does when none answers, and
-// asks again, for RestartWithin after the first drop (AGT-88). Only a drop is asked
+// client then waits for the owner to listen again, starting it as connect does when none
+// answers, and asks again, for RestartWithin after the first drop (AGT-88). Only a drop is asked
 // again: an answer, a refusal or an error answer included, is the call's result, and a
 // timeout is the caller's limit.
 
-// RestartWithin is how long a call whose connection dropped keeps dialing for strip-owner
-// to answer again before it fails. A restart takes well under a second; this leaves room
+// RestartWithin is how long a call whose connection dropped waits for strip-owner to
+// listen again before it fails. A restart takes well under a second; this leaves room
 // for one that waits on its install.
 var RestartWithin = 2 * time.Minute
-
-// redialPause is how long a call waits after a drop before it dials again, so a
-// strip-owner that keeps dropping it isn't asked in a tight loop.
-var redialPause = 50 * time.Millisecond
 
 // repeatable is every method strip-owner takes a second time as it took the first, so a
 // call whose connection dropped after the request went is asked again. The rest change
@@ -86,8 +82,10 @@ func exchange(conn net.Conn, timeout time.Duration, method string, params json.R
 }
 
 // dial asks strip-owner method over its socket and returns its answer with the
-// connection still open, for a hold; afterDrop is a caller whose connection has already
-// dropped, which dials within RestartWithin rather than connect's own wait. A connection
+// connection still open, for a hold. When no owner answers it waits for one within
+// timeout; afterDrop is a caller whose connection has already dropped, which waits within
+// RestartWithin instead. A call with no timeout, a wake's wait, waits as long as it
+// takes, after a drop too: it lasts until there is something to tell. A connection
 // that drops before the answer is dialled again and asked again while the method is
 // repeatable or strip-owner can't have read it. A wait asked again is asked as mark:
 // a restarted strip-owner counts its events from nothing, so the seq the caller waits
@@ -106,10 +104,14 @@ func dial(timeout time.Duration, method string, params json.RawMessage, afterDro
 	}
 	ask, askParams := method, params
 	for {
-		if drop == nil {
-			conn, err = connect()
-		} else {
-			conn, err = redial(until)
+		within := timeout
+		if drop != nil && timeout > 0 {
+			if within = time.Until(until); within <= 0 {
+				err = errors.New("the time allowed passed")
+			}
+		}
+		if err == nil {
+			conn, err = connect(within)
 		}
 		if err != nil {
 			if drop != nil {
@@ -141,18 +143,6 @@ func dial(timeout time.Duration, method string, params json.RawMessage, afterDro
 		drop = err
 		if sent && method == "wait" {
 			ask, askParams = waitAsMark(params)
-		}
-	}
-}
-
-// redial dials until strip-owner answers or until passes, a pause apart; connect starts
-// it where this process may.
-func redial(until time.Time) (net.Conn, error) {
-	for {
-		time.Sleep(redialPause)
-		conn, err := connect()
-		if err == nil || !time.Now().Before(until) {
-			return conn, err
 		}
 	}
 }

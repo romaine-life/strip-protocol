@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	records "forgejo.romaine.life/romaine-life/strip-protocol"
+	records "forgejo.romaine.life/ordos/strip-protocol"
 )
 
 type cmpCase struct {

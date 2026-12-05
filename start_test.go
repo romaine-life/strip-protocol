@@ -2,11 +2,17 @@ package records
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
+
+	at "forgejo.romaine.life/ordos/language/gen/go"
+	"forgejo.romaine.life/ordos/language/gen/go/worldtest"
+	"google.golang.org/protobuf/proto"
 )
 
 // Find takes a program from the app at-update's records say ships it, whichever app that
@@ -46,7 +52,7 @@ func TestFindTakesTheProgramFromTheRecordsThenPath(t *testing.T) {
 		}, func(l layout) string { return filepath.Join(l.toolsApp, "strip-owner"+exe) }},
 		{"in its own app's record", func(l layout) {
 			record(l.registered, "at-home-tools", l.toolsApp)
-			write(filepath.Join(l.toolsApp, "tmux-strip"+exe), "x")
+			write(filepath.Join(l.toolsApp, "strip"+exe), "x")
 			record(l.registered, "strip-owner", l.ownApp)
 			write(filepath.Join(l.ownApp, "strip-owner"+exe), "x")
 		}, func(l layout) string { return filepath.Join(l.ownApp, "strip-owner"+exe) }},
@@ -72,7 +78,7 @@ func TestFindTakesTheProgramFromTheRecordsThenPath(t *testing.T) {
 		}, func(l layout) string { return filepath.Join(l.onPath, "strip-owner"+exe) }},
 		{"found nowhere", func(l layout) {
 			record(l.registered, "at-home-tools", l.toolsApp)
-			write(filepath.Join(l.toolsApp, "tmux-strip"+exe), "x")
+			write(filepath.Join(l.toolsApp, "strip"+exe), "x")
 		}, func(layout) string { return "" }},
 	}
 	for _, c := range cases {
@@ -104,4 +110,26 @@ func TestFindTakesTheProgramFromTheRecordsThenPath(t *testing.T) {
 func quoteJSON(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+// The owner is started by the world at, as a role of the world's own: strip-owner serve,
+// in a container the world owns, never a child this process detaches, and up once it says
+// it listens.
+func TestStartHasTheOwnersWorldStartTheRole(t *testing.T) {
+	name := fmt.Sprintf("strip-protocol-test-%d", os.Getpid())
+	fake := worldtest.Listen(t, name, func(proto.Message, *at.CallerFacts) (proto.Message, error) { return nil, nil })
+	before := ownerWorld
+	ownerWorld = namedWorld(name)
+	t.Cleanup(func() { ownerWorld = before })
+	if err := Start(); err != nil {
+		t.Fatal(err)
+	}
+	requests := fake.Requests()
+	if len(requests) != 1 {
+		t.Fatalf("requests %v, want one start", fake.Said())
+	}
+	start, ok := requests[0].(*at.RoleStart)
+	if !ok || !start.GetRole() || start.GetReadiness() != at.RoleReadiness_ROLE_READINESS_TOLD || !slices.Equal(start.GetProgram().GetArgv(), []string{"strip-owner", "serve"}) {
+		t.Fatalf("asked %v, want the role strip-owner serve", fake.Said())
+	}
 }

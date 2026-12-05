@@ -1,9 +1,11 @@
-//! Finding a house program where at-update installed it (AHT-231), and starting it detached.
+//! Finding a house program where at-update installed it (AHT-231), and having the world start
+//! a role of its own.
 
 use crate::{Error, gopath};
+use at_language::{World, WorldError};
 use gojson::go_struct;
 
-/// The path of the house program name ("strip-owner", "tmux-strip"), where the house says it
+/// The path of the house program name ("strip-owner", "strip"), where the house says it
 /// is installed: first every app's current folder at-update has registered, then this
 /// process's PATH. On Windows name gets .exe.
 pub fn find(name: &str) -> Result<String, Error> {
@@ -227,73 +229,71 @@ fn find_executable(file: &str, exts: &[String]) -> Result<String, String> {
     Err("file does not exist".to_string())
 }
 
-/// Runs the owner, detached so it outlives what started it, from where the house says
-/// strip-owner is installed. It exits at once if one is already running.
+/// The PC's one world, Nelson's, which a caller outside every world reaches the owner through,
+/// as every caller did before worlds told a process it is theirs.
+pub const PC_WORLD: &str = "at";
+
+/// What the language's connect_caller says when every world was asked and none counts the
+/// process as its own (Go's ErrNoWorld; the Rust side has no variant of its own for it).
+const IN_NO_WORLD: &str = "this process is in no world";
+
+/// Connects to the world that starts the owner for this caller, and names it (Go's
+/// ownerWorld): the world the caller runs in, which counts it as its own (connect_caller), so a
+/// caller in a world not named at has the owner started there. A caller no world counts as its
+/// own, with every world asked (a command over SSH, a scheduled task, a hook of a Claude
+/// outside the world), reaches the PC's world; one that a world couldn't be asked about is an
+/// error, never a guess.
+pub fn owner_world() -> Result<(World, String), WorldError> {
+    match World::connect_caller() {
+        Ok(mine) => Ok((mine.world, mine.name)),
+        Err(WorldError::Closed(why)) if why == IN_NO_WORLD => World::connect(PC_WORLD)
+            .map(|w| (w, PC_WORLD.to_string()))
+            .map_err(|e| {
+                WorldError::Closed(format!(
+                    "this process is in no world, and the PC's world {PC_WORLD} can't be reached: {e}"
+                ))
+            }),
+        Err(e) => Err(e),
+    }
+}
+
+/// Has the world this caller runs in (owner_world) start the owner, strip-owner serve, as a
+/// role of its own, ready once it says it listens, and doesn't wait for it. One started while
+/// another runs ends at once; while another is leaving, it waits to take its place
+/// (strip-owner's serve). A caller that needs the owner up waits for it with await_owner
+/// instead.
 pub fn start() -> Result<(), Error> {
-    start_program("strip-owner", &["serve"])
+    let (w, _) = owner_world().map_err(|e| Error(format!("starting strip-owner: {e}")))?;
+    crate::awaiting::start_owner_in(&w).map(|_| ())
 }
 
-/// Starts the house program name, found by find, detached, and doesn't wait for it.
-pub fn start_program(name: &str, args: &[&str]) -> Result<(), Error> {
-    let path = find(name).map_err(|e| Error(format!("starting {name}: {e}")))?;
-    spawn(&path, args)
+/// Has the world this process is in start its role name with args, and doesn't wait for it
+/// (start_in).
+pub fn role_start(name: &str, args: &[&str]) -> Result<(), Error> {
+    start_in(|| World::connect_caller().map(|m| m.world), name, args)
 }
 
-/// start_program, by the name it had while every program shipped beside strip-owner.
-#[deprecated(
-    note = "use start_program for another program, or spawn with current_exe for the caller itself"
-)]
+/// role_start, by the name it had while every program shipped beside strip-owner.
+#[deprecated(note = "use role_start")]
 pub fn start_beside(name: &str, args: &[&str]) -> Result<(), Error> {
-    start_program(name, args)
+    role_start(name, args)
 }
 
-/// Starts the program at path, detached so it outlives what started it, with no console
-/// window, its standard streams the null device, and doesn't wait for it. A job that refuses
-/// breakaway is stayed in.
-pub fn spawn(path: &str, args: &[&str]) -> Result<(), Error> {
-    let command = |breakaway: bool| {
-        let mut c = std::process::Command::new(path);
-        c.args(args)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        detach(&mut c, breakaway);
-        c
-    };
-    if command(true).spawn().is_ok() {
-        return Ok(());
-    }
-    command(false).spawn().map(|_| ()).map_err(|e| {
-        Error(format!(
-            "starting {path}: fork/exec {path}: {}",
-            crate::client::os_text(&e)
-        ))
-    })
-}
-
-#[cfg(windows)]
-fn detach(c: &mut std::process::Command, breakaway: bool) {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-    const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
-    let mut flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
-    if breakaway {
-        flags |= CREATE_BREAKAWAY_FROM_JOB;
-    }
-    c.creation_flags(flags);
-}
-
-#[cfg(unix)]
-fn detach(c: &mut std::process::Command, _breakaway: bool) {
-    use std::os::unix::process::CommandExt;
-    // SAFETY: setsid is async-signal-safe and touches nothing of the parent's.
-    unsafe {
-        c.pre_exec(|| {
-            libc::setsid();
-            Ok(())
-        });
-    }
+/// Asks a world to start role name with args (at_language::role::start). Every program that
+/// reaches strip-owner is a role of the world's one executable, so the world runs the role from
+/// its own build's ordos.exe, never a program found by name (ordos.md 2.1). And the world starts
+/// it, in a container of its own the world owns, rather than this process starting it detached:
+/// a process that must outlive its starter asks the world to start it as a role, and never
+/// leaves its starter's job or console (kb ordos-container-is-lifetime).
+fn start_in(
+    world: impl FnOnce() -> Result<World, WorldError>,
+    name: &str,
+    args: &[&str],
+) -> Result<(), Error> {
+    let w = world().map_err(|e| Error(format!("starting {name}: {e}")))?;
+    at_language::role::start(&w, name, args)
+        .map(|_| ())
+        .map_err(|e| Error(format!("starting {name}: {e}")))
 }
 
 #[cfg(test)]
@@ -372,7 +372,7 @@ mod tests {
                 "in its own app's record",
                 |l, w, r, exe| {
                     r(&l.registered, "at-home-tools", &l.tools);
-                    w(&gopath::join(&[&l.tools, &format!("tmux-strip{exe}")]), "x");
+                    w(&gopath::join(&[&l.tools, &format!("strip{exe}")]), "x");
                     r(&l.registered, "strip-owner", &l.own);
                     w(&gopath::join(&[&l.own, &format!("strip-owner{exe}")]), "x");
                 },
@@ -430,7 +430,7 @@ mod tests {
                 "found nowhere",
                 |l, w, r, exe| {
                     r(&l.registered, "at-home-tools", &l.tools);
-                    w(&gopath::join(&[&l.tools, &format!("tmux-strip{exe}")]), "x");
+                    w(&gopath::join(&[&l.tools, &format!("strip{exe}")]), "x");
                 },
                 |_, _| String::new(),
             ),

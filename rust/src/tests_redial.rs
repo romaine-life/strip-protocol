@@ -49,12 +49,47 @@ pub(crate) fn test_socket(within: Duration) -> TestSocket {
     unsafe { std::env::set_var("XDG_STATE_HOME", &base) };
     std::fs::create_dir_all(dir()).unwrap();
     *SETTINGS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Settings {
-        start_owner: Arc::new(|| Ok(())),
-        dial_attempts: 4,
+        await_owner: Arc::new(told_when_listening),
+        await_by_host: Arc::new(|_| Err(Error("the test has no host".to_string()))),
         restart_within: within,
-        redial_pause: Duration::from_millis(50),
     });
     TestSocket { _env: env, base }
+}
+
+/// How many times a test's owner has started listening, and the signal that it has: the
+/// test's stand-in for the world's channel strip-owner serve signals.
+static LISTENED: (Mutex<u64>, std::sync::Condvar) = (Mutex::new(0), std::sync::Condvar::new());
+
+/// The test's await_owner: one already listening is answered at once, as the world's
+/// subscription and the check after it do; otherwise it waits to be told, up to within
+/// (zero: as long as it takes).
+fn told_when_listening(within: Duration) -> Result<(), Error> {
+    let (count, cv) = &LISTENED;
+    let mut n = count.lock().unwrap_or_else(|e| e.into_inner());
+    let before = *n;
+    if let Ok(c) = crate::client::Conn::open(&socket_path()) {
+        c.close();
+        return Ok(());
+    }
+    let until = Instant::now() + within;
+    while *n == before {
+        if within.is_zero() {
+            n = cv.wait(n).unwrap_or_else(|e| e.into_inner());
+            continue;
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(Error(format!(
+                "strip-owner didn't start listening within {}",
+                crate::client::go_duration(within)
+            )));
+        }
+        n = cv
+            .wait_timeout(n, left)
+            .unwrap_or_else(|e| e.into_inner())
+            .0;
+    }
+    Ok(())
 }
 
 /// Reads one request line from c.
@@ -79,6 +114,12 @@ pub(crate) fn listen_owner(answer: Answer) -> Arc<Owner> {
     l.bind(&SockAddr::unix(&path).unwrap()).unwrap();
     l.listen(16).unwrap();
     l.set_nonblocking(true).unwrap();
+    // Listening, it says so, as strip-owner serve signals in its world.
+    {
+        let (count, cv) = &LISTENED;
+        *count.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        cv.notify_all();
+    }
     let (tx, rx): (Sender<Request>, Receiver<Request>) = channel();
     let o = Arc::new(Owner {
         stopped: Arc::new(AtomicBool::new(false)),
@@ -186,14 +227,14 @@ fn a_wait_survives_a_restart() {
         }
     }));
     let mut m = Mark::default();
-    call("mark", "romaine-life/pr", &mut m).unwrap();
+    call("mark", "ordos/pr", &mut m).unwrap();
     assert_eq!(m.seq, 7);
     first.wait_for();
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let mut seq: u64 = 0;
         let w = WaitRequest {
-            repo: "romaine-life/pr".into(),
+            repo: "ordos/pr".into(),
             seq: 7,
             seconds: 60,
         };
@@ -225,7 +266,7 @@ fn a_wait_survives_a_restart() {
     let r = second.wait_for();
     let repo: String = params(&r);
     assert!(
-        r.method == "mark" && repo == "romaine-life/pr",
+        r.method == "mark" && repo == "ordos/pr",
         "{} {repo}",
         r.method
     );
@@ -290,7 +331,7 @@ fn a_state_change_that_drops_is_not_asked_twice() {
     }));
     let g = GiveRequest {
         note: Note {
-            repo: "romaine-life/pr".into(),
+            repo: "ordos/pr".into(),
             number: 1,
             ..Note::default()
         },
@@ -312,7 +353,7 @@ fn an_owner_that_never_comes_back_fails_at_the_deadline() {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let w = WaitRequest {
-            repo: "romaine-life/pr".into(),
+            repo: "ordos/pr".into(),
             seq: 1,
             seconds: 60,
         };
@@ -346,7 +387,7 @@ fn an_error_answer_is_not_asked_again() {
         let _ = (&**c).write_all(&gojson::encode_line(&r, true).unwrap());
     }));
     let n = Note {
-        repo: "romaine-life/pr".into(),
+        repo: "ordos/pr".into(),
         number: 1,
         ..Note::default()
     };
@@ -381,4 +422,28 @@ fn what_counts_as_a_drop() {
 #[test]
 fn a_windows_reset_is_a_drop() {
     assert!(dropped(&std::io::Error::from_raw_os_error(10054)));
+}
+
+// A caller that finds no owner waits to be told it listens and dials once then, never before
+// and never again and again (kb ordos-no-polling-between-our-pieces).
+#[test]
+fn a_caller_waits_to_be_told_the_owner_listens() {
+    let _s = test_socket(Duration::from_secs(10));
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(call_discard("changed", &None::<()>));
+    });
+    assert!(
+        rx.recv_timeout(Duration::from_millis(300)).is_err(),
+        "the call ended before any owner listened"
+    );
+    let o = listen_owner(Arc::new(|_, c, _| reply(c, &None::<()>)));
+    let got = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the call never ended after the owner said it listens");
+    assert!(
+        got.is_ok(),
+        "the call failed once the owner listened: {got:?}"
+    );
+    assert_eq!(o.count("changed"), 1);
 }

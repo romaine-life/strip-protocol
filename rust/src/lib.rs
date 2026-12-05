@@ -1,5 +1,5 @@
 //! The strip's protocol in Rust, as the Go package `records`
-//! (`forgejo.romaine.life/romaine-life/strip-protocol`) beside it in this repository is:
+//! (`forgejo.romaine.life/ordos/strip-protocol`) beside it in this repository is:
 //! what every program that talks to strip-owner shares. The types and their JSON are the
 //! Go's, read and written through gojson, so Go and Rust programs talk over the same socket
 //! and read the same records; notices and posts are the Go's words byte for byte (ATT-100).
@@ -10,12 +10,14 @@
 //! - Notices and posts: [`Notice`], [`new_notice`], [`with_claude`], [`link`], [`code`],
 //!   [`Delivery::post`], [`headed_hold_post`].
 //! - The client: [`call`] and [`call_for`] over the socket at [`socket_path`], [`hold`],
-//!   [`wait_wake`], [`start`], and [`find`] and [`start_program`] for any house program.
+//!   [`wait_wake`], [`start`] (the owner, by the world at), [`find`] for a house program and
+//!   [`role_start`] for a role of the caller's world.
 //!   A call whose connection drops is asked again where that is safe, as the Go's is.
 //! - In process: [`use_local`] hands calls to strip-owner's own server (a [`Local`]).
 
 mod apply;
 mod approval;
+mod awaiting;
 mod ciload;
 mod client;
 mod deliver;
@@ -43,6 +45,7 @@ pub use approval::{
     APPROVAL_AZURE, APPROVAL_BREAK_GLASS, APPROVAL_KINDS, APPROVAL_SCOPED, ApprovalRequest,
     BREAK_GLASS_REFUSED,
 };
+pub use awaiting::{OWNER_CHANNEL, await_owner};
 pub use ciload::{CIJob, CILoad, CIRunner, QueuePlace, QueuedPR, platform_of, takes};
 pub use client::{
     CALL_TIMEOUT, Local, Release, call, call_discard, call_for, call_for_discard, call_json, hold,
@@ -56,7 +59,7 @@ pub use deliver::{
 };
 pub use events::{JobEvent, RunEvent};
 #[allow(deprecated)]
-pub use find::{find, spawn, start, start_beside, start_program};
+pub use find::{PC_WORLD, find, owner_world, role_start, start, start_beside};
 /// Go's `[]byte` in JSON, gojson's: base64 in a string, null for nil, Go's error for a
 /// string that isn't base64.
 pub use gojson::Bytes;

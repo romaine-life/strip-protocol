@@ -1,6 +1,7 @@
 //! The client: `call` over strip-owner's socket, starting it where this process may; a call
-//! whose connection drops, as when strip-owner restarts under it, dials again and asks
-//! again (AGT-88); holds that last as long as their connection (AHT-69).
+//! whose connection drops, as when strip-owner restarts under it, waits for it to listen
+//! again (awaiting.rs) and asks again (AGT-88); holds that last as long as their connection
+//! (AHT-69).
 
 use crate::wire::{HoldRequest, Mark, Request, Response, WaitRequest};
 use crate::{Error, gopath};
@@ -39,13 +40,13 @@ pub fn socket_path() -> String {
 /// How long a call waits for each answer.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// The client's settings tests change: how strip-owner is started, how often connect tries,
-/// and how long a dropped call keeps dialing.
+/// The client's settings tests change: how a caller at Medium integrity waits for the owner
+/// to listen (the world starts it and tells: await_owner), how one below waits (its own
+/// at-claude host waits for it), and how long a dropped call waits for the owner again.
 pub(crate) struct Settings {
-    pub start_owner: Arc<dyn Fn() -> Result<(), Error> + Send + Sync>,
-    pub dial_attempts: usize,
+    pub await_owner: Arc<dyn Fn(Duration) -> Result<(), Error> + Send + Sync>,
+    pub await_by_host: Arc<dyn Fn(Duration) -> Result<(), Error> + Send + Sync>,
     pub restart_within: Duration,
-    pub redial_pause: Duration,
 }
 
 pub(crate) static SETTINGS: Mutex<Option<Settings>> = Mutex::new(None);
@@ -53,16 +54,15 @@ pub(crate) static SETTINGS: Mutex<Option<Settings>> = Mutex::new(None);
 fn with_settings<T>(f: impl FnOnce(&mut Settings) -> T) -> T {
     let mut s = SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
     let s = s.get_or_insert_with(|| Settings {
-        start_owner: Arc::new(crate::start),
-        dial_attempts: 100,
+        await_owner: Arc::new(crate::awaiting::await_owner),
+        await_by_host: Arc::new(crate::awaiting::await_through_host),
         restart_within: Duration::from_secs(120),
-        redial_pause: Duration::from_millis(50),
     });
     f(s)
 }
 
-/// How long a call whose connection dropped keeps dialing for strip-owner to answer again
-/// before it fails: Go's RestartWithin, 2 minutes.
+/// How long a call whose connection dropped waits for strip-owner to listen again before it
+/// fails: Go's RestartWithin, 2 minutes.
 pub fn restart_within() -> Duration {
     with_settings(|s| s.restart_within)
 }
@@ -99,7 +99,7 @@ fn dial_socket(path: &str) -> std::io::Result<Socket> {
 }
 
 impl Conn {
-    fn open(path: &str) -> Result<Conn, String> {
+    pub(crate) fn open(path: &str) -> Result<Conn, String> {
         match dial_socket(path) {
             Ok(s) => Ok(Conn {
                 sock: Arc::new(s),
@@ -152,7 +152,7 @@ impl Conn {
         }
     }
 
-    fn close(&self) {
+    pub(crate) fn close(&self) {
         let _ = self.sock.shutdown(Shutdown::Both);
     }
 }
@@ -321,48 +321,36 @@ fn repeatable(method: &str) -> bool {
     REPEATABLE.contains(&method)
 }
 
-/// Reaches the owner. A process below Medium integrity never starts one.
-fn connect() -> Result<Conn, Error> {
+/// Reaches the owner. When none answers it waits for one to listen, up to `within` (zero: as
+/// long as it takes), then dials once. A caller at Medium integrity or above has the world
+/// start one (await_owner). One below, a Claude session's tools on Windows, never starts one,
+/// which would run at Low too, unable to open its own records or start the releases it
+/// follows: it asks its own at-claude host to wait for it.
+fn connect(within: Duration) -> Result<Conn, Error> {
     let path = socket_path();
-    let mut err = match Conn::open(&path) {
-        Ok(c) => return Ok(c),
-        Err(e) => e,
-    };
-    let may_start = crate::own_level() >= crate::LEVEL_MEDIUM;
-    let (attempts, start) = with_settings(|s| (s.dial_attempts, s.start_owner.clone()));
-    for attempt in 0..attempts {
-        if may_start && attempt % 10 == 0 {
-            start()?;
-        }
-        match Conn::open(&path) {
-            Ok(c) => return Ok(c),
-            Err(e) => err = e,
-        }
-        std::thread::sleep(Duration::from_millis(50));
+    if let Ok(c) = Conn::open(&path) {
+        return Ok(c);
     }
-    if !may_start {
-        return Err(Error(format!(
-            "strip-owner isn't answering at {path}, and this process runs at Low integrity, as a Claude session's tools do, so it doesn't start one (it couldn't open its records): at's server starts strip-owner as it starts, and at-claude's host and any tool Nelson runs start it whenever they find none ({err})"
-        )));
+    if crate::own_level() < crate::LEVEL_MEDIUM {
+        let by_host = with_settings(|s| s.await_by_host.clone());
+        by_host(within)
+            .map_err(|e| Error(format!("strip-owner isn't answering at {path}: {}", e.0)))?;
+    } else {
+        let await_owner = with_settings(|s| s.await_owner.clone());
+        await_owner(within)?;
     }
-    Err(Error(format!(
-        "strip-owner isn't answering at {path}: {err}"
-    )))
-}
-
-/// Dials until strip-owner answers or until passes, a pause apart.
-fn redial(until: Instant) -> Result<Conn, Error> {
-    loop {
-        std::thread::sleep(with_settings(|s| s.redial_pause));
-        let c = connect();
-        if c.is_ok() || Instant::now() >= until {
-            return c;
-        }
-    }
+    Conn::open(&path).map_err(|e| {
+        Error(format!(
+            "strip-owner said it listens, yet isn't answering at {path}: {e}"
+        ))
+    })
 }
 
 /// Asks strip-owner method over its socket and returns its answer with the connection
-/// still open, for a hold; after_drop is a caller whose connection has already dropped.
+/// still open, for a hold. When no owner answers it waits for one within timeout;
+/// after_drop is a caller whose connection has already dropped, which waits within
+/// restart_within instead. A call with no timeout, a wake's wait, waits as long as it takes,
+/// after a drop too: it lasts until there is something to tell.
 pub(crate) fn dial(
     timeout: Duration,
     method: &str,
@@ -377,10 +365,13 @@ pub(crate) fn dial(
     }
     let (mut ask, mut ask_params) = (method.to_string(), params.to_vec());
     loop {
-        let conn = if drop.is_none() {
-            connect()
-        } else {
-            redial(until)
+        let conn = match &drop {
+            None => connect(timeout),
+            Some(_) if timeout.is_zero() => connect(timeout),
+            Some(_) => match until.checked_duration_since(Instant::now()) {
+                Some(left) if !left.is_zero() => connect(left),
+                _ => Err(Error("the time allowed passed".to_string())),
+            },
         };
         let mut conn = match conn {
             Ok(c) => c,

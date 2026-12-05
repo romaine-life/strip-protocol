@@ -3,7 +3,7 @@
 // process, strip-owner, holds it in memory and writes every change through to SQLite;
 // everything else reaches it through Call. This package is the protocol every program
 // shares: the types, notices, holds and the client. The store and the server that
-// answers Call are strip-store's (forgejo.romaine.life/romaine-life/strip-store).
+// answers Call are strip-store's (forgejo.romaine.life/ordos/strip-store).
 package records
 
 import (

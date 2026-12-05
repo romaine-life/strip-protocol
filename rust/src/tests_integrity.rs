@@ -11,16 +11,16 @@ use std::time::Duration;
 /// Names the scenario a copy of this test binary runs at Low integrity.
 const LOW_HELPER: &str = "RECORDS_LOW_HELPER";
 
-/// Settings whose start says whether it was asked, with two tries.
+/// Settings whose world wait says whether the owner was started, and starts none; a caller
+/// below Medium asks its host for real (this test binary, in no world's folder, has none).
 fn counting(started: Arc<AtomicBool>) -> Settings {
     Settings {
-        start_owner: Arc::new(move || {
+        await_owner: Arc::new(move |_| {
             started.store(true, Ordering::SeqCst);
-            Ok(())
+            Err(Error("not started".to_string()))
         }),
-        dial_attempts: 2,
+        await_by_host: Arc::new(crate::awaiting::await_through_host),
         restart_within: Duration::from_secs(1),
-        redial_pause: Duration::from_millis(50),
     }
 }
 
@@ -45,8 +45,8 @@ fn low_helper() {
         "a Low process started strip-owner"
     );
     assert!(
-        err.0.contains("doesn't start one"),
-        "a Low process finding no owner said {err}"
+        err.0.contains("no at-claude host"),
+        "a Low process finding no owner and no host said {err}"
     );
 }
 
@@ -157,7 +157,8 @@ fn run_low(scenario: &str, state: &str) {
     }
 }
 
-// A Low process that finds no owner says so and starts none; one at Medium or above does.
+// A Low process that finds no owner, and has no at-claude host to wait for it, says so at
+// once and starts none; one at Medium or above has the world start one.
 #[test]
 fn only_medium_starts_the_owner() {
     if std::env::var(LOW_HELPER).is_ok() {

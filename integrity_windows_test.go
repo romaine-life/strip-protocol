@@ -3,6 +3,8 @@
 package records
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"testing"
 	"unsafe"
 
+	at "forgejo.romaine.life/ordos/language/gen/go"
 	"golang.org/x/sys/windows"
 )
 
@@ -61,15 +64,20 @@ func TestLowHelper(t *testing.T) {
 	}
 	switch scenario {
 	case "no-owner":
+		// No world is reached: a Low process can't open the world's pipe, and this test
+		// binary is in no world's folder, so it has no at-claude host to ask either.
+		ownerWorld = namedWorld("strip-protocol-test-no-world")
 		started := false
-		startOwner = func() error { started = true; return nil }
-		dialAttempts = 2
+		startOwner = func(context.Context, *at.World) (*at.RoleInstance, error) {
+			started = true
+			return nil, errors.New("not started")
+		}
 		err := Call("changed", nil, nil)
 		if started {
 			t.Fatal("a Low process started strip-owner")
 		}
-		if err == nil || !strings.Contains(err.Error(), "doesn't start one") {
-			t.Fatalf("a Low process finding no owner said %v", err)
+		if err == nil || !strings.Contains(err.Error(), "no at-claude host") {
+			t.Fatalf("a Low process finding no owner and no host said %v", err)
 		}
 		t.Log("low caller: no owner started")
 	default:
@@ -77,7 +85,8 @@ func TestLowHelper(t *testing.T) {
 	}
 }
 
-// A Low process that finds no owner says so and starts none; one at Medium or above does.
+// A Low process that finds no owner, and has no at-claude host to wait for it, says so at
+// once and starts none; one at Medium or above has the world start one.
 func TestOnlyMediumStartsTheOwner(t *testing.T) {
 	base, err := os.MkdirTemp("", "lo")
 	if err != nil {
@@ -89,11 +98,14 @@ func TestOnlyMediumStartsTheOwner(t *testing.T) {
 		return
 	}
 	t.Setenv("XDG_STATE_HOME", base)
+	fakeOwnerWorld(t, nil)
 	started := false
-	start, attempts := startOwner, dialAttempts
-	t.Cleanup(func() { startOwner, dialAttempts = start, attempts })
-	startOwner = func() error { started = true; return nil }
-	dialAttempts = 2
+	start := startOwner
+	t.Cleanup(func() { startOwner = start })
+	startOwner = func(context.Context, *at.World) (*at.RoleInstance, error) {
+		started = true
+		return nil, errors.New("not started")
+	}
 	if err := Call("changed", nil, nil); err == nil {
 		t.Fatal("no owner answered, yet the call worked")
 	}
