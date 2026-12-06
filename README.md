@@ -77,20 +77,9 @@ strip_protocol::call("wait", &strip_protocol::WaitRequest { repo: "ordos/pr".int
 reach the live socket or a live world (the owner's world is a fake of the test's own); the
 integrity tests run a copy of the test binary at Low integrity on Windows.
 
-The comparison with the Go runs both on the same cases and fails on any difference it doesn't
-explain. `compare/` is the Go's recorder, a module of its own that takes the Go package at
-v0.1.24:
-
-```text
-mkdir cmp
-cd compare && CMP_DIR=$PWD/../cmp go test . -run TestCompare && cd ..
-CMP_DIR=$PWD/cmp cargo test --release --test compare -- --nocapture
-```
-
-The one known difference, counted by the comparison: a non-ASCII commit cut mid-character is
-held as U+FFFD where Go holds the broken bytes. Socket
-failures are worded as Go's net errors are, but not byte for byte; a detached start uses no
-`SW_HIDE`, which only a GUI program would show.
+The one known difference from the Go: a non-ASCII commit cut mid-character is held as U+FFFD
+where Go holds the broken bytes. Socket failures are worded as Go's net errors are, but not
+byte for byte; a detached start uses no `SW_HIDE`, which only a GUI program would show.
 
 ## Shipping
 

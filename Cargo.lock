@@ -301,7 +301,6 @@ dependencies = [
  "gotime",
  "libc",
  "serde",
- "serde_json",
  "socket2",
  "toml",
  "windows-sys 0.61.2",
