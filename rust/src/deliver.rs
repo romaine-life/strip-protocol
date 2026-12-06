@@ -181,8 +181,9 @@ pub const STEP_READING: &str = "reading";
 pub const STEP_APPLYING: &str = "applying";
 pub const STEP_INSTALLING: &str = "installing";
 
-/// Where a PC's installs are recorded, as the delivery's Claude rows name it.
-pub const INSTALLED_RECORD: &str = r"%LOCALAPPDATA%\at-update\tools.json (at-update's record)";
+/// Where a PC's installs are read, as the delivery's Claude rows name it: at-update's answer
+/// to `at-update list` (AU-11; its record is its own store, which nothing else reads).
+pub const INSTALLED_RECORD: &str = "at-update list (at-update's record)";
 
 /// The release run's job that delivers a release to the home PCs.
 pub const JOB_DELIVER: &str = "deliver";

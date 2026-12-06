@@ -1,6 +1,6 @@
 [package]
 name = "strip-protocol"
-version = "0.1.26"
+version = "0.1.27"
 edition = "2024"
 description = "The strip's protocol in Rust, as the Go package records is: what every program that talks to strip-owner shares (ATT-100)"
 license = "MIT"
@@ -23,6 +23,8 @@ gostrings = { git = "https://forgejo.romaine.life/ordos/gostrings" }
 gotime = { git = "https://forgejo.romaine.life/ordos/gotime" }
 # Go's os.UserHomeDir and os.UserCacheDir, worded as Go's when the environment lacks them.
 goos = { git = "https://forgejo.romaine.life/ordos/goos" }
+# at-update list's answer, which find reads (AU-11).
+toml = "0.9.12"
 # The world's language: a role that must outlive its starter is started by the world.
 at-language = { git = "https://forgejo.romaine.life/ordos/language" }
 # The socket is AF_UNIX on Windows too, which std has only on Unix.

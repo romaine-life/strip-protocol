@@ -19,8 +19,8 @@ claude-pane, the PR engine and the rest reach it with `Call`.
 - The client: `Call`/`CallFor` over the socket at `SocketPath()`, `Hold` for a live hold,
   `Start` to have the world start strip-owner, `AwaitOwner` to wait for it to listen,
   `Find`/`RoleStart` to find and start
-  any house program where at-update installed it (its records in
-  `%LOCALAPPDATA%\at-update\registered`, the app named for the program first, then PATH),
+  any house program where at-update installed it (each app's registered folder in
+  `at-update list`, the app named for the program first, then PATH; AU-11),
   never beside the caller, and
   `Level`/`OwnLevel` for the integrity a caller runs at.
 - Waiting for the owner: a call that finds no owner listening waits to be told it is, then

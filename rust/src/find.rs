@@ -3,24 +3,51 @@
 
 use crate::{Error, gopath};
 use at_language::{World, WorldError};
-use gojson::go_struct;
 
 /// The path of the house program name ("strip-owner", "strip"), where the house says it
 /// is installed: first every app's current folder at-update has registered, then this
 /// process's PATH. On Windows name gets .exe.
 pub fn find(name: &str) -> Result<String, Error> {
-    find_in(name, &registered_dir())
+    find_in(name, &registered())
 }
 
-/// at-update's records, one <app>.json per installed app: %LOCALAPPDATA%\at-update\registered.
-fn registered_dir() -> String {
-    match goos::user_cache_dir() {
-        Ok(local) => gopath::join(&[&local, "at-update", "registered"]),
-        Err(_) => String::new(),
+/// Each installed app and the folder at-update registered for it, as at-update answers
+/// `at-update list` (AU-11; its record is its own store, which nothing else reads); none
+/// where at-update isn't installed or can't answer.
+fn registered() -> Vec<(String, String)> {
+    let files = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into());
+    let exe = gopath::join(&[&files, "at-home", "at-update", "current", "at-update.exe"]);
+    if !cfg!(windows) || std::fs::metadata(&exe).is_err() {
+        return Vec::new();
+    }
+    let mut cmd = std::process::Command::new(&exe);
+    cmd.arg("list").stdin(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    match cmd.output() {
+        Ok(out) if out.status.success() => listed_paths(&String::from_utf8_lossy(&out.stdout)),
+        _ => Vec::new(),
     }
 }
 
-pub(crate) fn find_in(name: &str, registered: &str) -> Result<String, Error> {
+/// `at-update list`'s answer: each app and its registered folder (`path`), "" for none.
+pub(crate) fn listed_paths(text: &str) -> Vec<(String, String)> {
+    let Ok(table) = text.parse::<toml::Table>() else {
+        return Vec::new();
+    };
+    table
+        .into_iter()
+        .map(|(app, t)| {
+            let path = t.get("path").and_then(toml::Value::as_str).unwrap_or("");
+            (app, path.to_string())
+        })
+        .collect()
+}
+
+pub(crate) fn find_in(name: &str, registered: &[(String, String)]) -> Result<String, Error> {
     let mut file = name.to_string();
     if cfg!(windows) && gopath::ext(&file).is_empty() {
         file += ".exe";
@@ -32,56 +59,28 @@ pub(crate) fn find_in(name: &str, registered: &str) -> Result<String, Error> {
     match look_path(&file) {
         Ok(p) => Ok(p),
         Err(e) => Err(Error(format!(
-            "{file} is in no app's folder in at-update's records ({registered}) and not on this process's PATH: {e}"
+            "{file} is in no app's folder in at-update's records (at-update list) and not on this process's PATH: {e}"
         ))),
-    }
-}
-
-go_struct! {
-    struct Record as "struct { Path string \"json:\\\"path\\\"\" }" {
-        pub path: String = "path" as "string",
     }
 }
 
 /// file in the first registered app's folder that has it, "" when none has it. The app named
 /// for the program comes first; the rest follow by app name.
-fn in_records(file: &str, registered: &str) -> String {
-    if registered.is_empty() {
-        return String::new();
-    }
-    let Ok(entries) = std::fs::read_dir(registered) else {
-        return String::new();
-    };
-    let mut apps: Vec<String> = Vec::new();
-    for e in entries.flatten() {
-        let name = e.file_name().to_string_lossy().into_owned();
-        let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
-        if let Some(app) = name.strip_suffix(".json")
-            && !is_dir
-        {
-            apps.push(app.to_string());
-        }
-    }
+fn in_records(file: &str, registered: &[(String, String)]) -> String {
+    let mut apps: Vec<&(String, String)> = registered.iter().collect();
     apps.sort();
     let own = file.strip_suffix(gopath::ext(file)).unwrap_or(file);
-    if let Some(i) = apps.iter().position(|a| a == own)
+    if let Some(i) = apps.iter().position(|(a, _)| a == own)
         && i > 0
     {
         let a = apps.remove(i);
         apps.insert(0, a);
     }
-    for app in &apps {
-        let Ok(b) = std::fs::read(gopath::join(&[registered, &format!("{app}.json")])) else {
-            continue;
-        };
-        let rec: Record = match gojson::unmarshal(&b) {
-            Ok(r) => r,
-            Err(_) => continue,
-        };
-        if rec.path.is_empty() {
+    for (_, folder) in apps {
+        if folder.is_empty() {
             continue;
         }
-        let path = gopath::join(&[&rec.path, file]);
+        let path = gopath::join(&[folder, file]);
         if std::fs::metadata(&path)
             .map(|m| m.is_file())
             .unwrap_or(false)
@@ -323,6 +322,41 @@ mod tests {
         }
     }
 
+    /// at-update v0.1.87's `list`, cut to an app with a registered folder and a mod.
+    #[test]
+    fn listed_paths_reads_at_update_list() {
+        let text = r#"[strip-owner]
+repo = "ordos/strip-owner"
+tag = "v0.1.80"
+kind = "program"
+entry = "strip-owner.exe"
+folder = 'C:\Program Files\at-home\strip-owner\current'
+path = 'C:\Program Files\at-home\strip-owner\current'
+
+[[strip-owner.logs]]
+app = "strip-owner"
+path = '%LOCALAPPDATA%\strip-owner\strip-owner.log'
+
+[spirelens]
+repo = "romaine-life/spirelens"
+tag = "v0.5.16"
+kind = "sts2-mod"
+"#;
+        let mut got = listed_paths(text);
+        got.sort();
+        assert_eq!(
+            got,
+            [
+                ("spirelens".to_string(), String::new()),
+                (
+                    "strip-owner".to_string(),
+                    r"C:\Program Files\at-home\strip-owner\current".to_string()
+                ),
+            ]
+        );
+        assert!(listed_paths("[x\n").is_empty());
+    }
+
     // Find takes a program from the app at-update's records say ships it, whichever app
     // that is now, then from PATH, and says where it looked when neither has it.
     #[test]
@@ -338,12 +372,11 @@ mod tests {
                 std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
             }
         };
-        let record = |registered: &str, app: &str, folder: &str| {
-            let b = format!(
-                r#"{{"app": "{app}", "repo": "romaine-life/{app}", "tag": "v1", "path": {}}}"#,
-                String::from_utf8(gojson::marshal(folder).unwrap()).unwrap()
-            );
-            write(&gopath::join(&[registered, &format!("{app}.json")]), &b);
+        let records = std::cell::RefCell::new(Vec::<(String, String)>::new());
+        let record = |_: &str, app: &str, folder: &str| {
+            records
+                .borrow_mut()
+                .push((app.to_string(), folder.to_string()));
         };
         struct L {
             registered: String,
@@ -407,7 +440,7 @@ mod tests {
                 "no record has it, PATH does",
                 |l, w, r, exe| {
                     r(&l.registered, "at-home-tools", &l.tools);
-                    w(&gopath::join(&[&l.registered, "broken.json"]), "{");
+                    r(&l.registered, "broken", "");
                     w(
                         &gopath::join(&[&l.on_path, &format!("strip-owner{exe}")]),
                         "x",
@@ -452,13 +485,14 @@ mod tests {
             std::fs::create_dir_all(&l.registered).unwrap();
             // SAFETY: the tests that read the environment hold ENV.
             unsafe { std::env::set_var("PATH", &l.on_path) };
+            records.borrow_mut().clear();
             setup(&l, &write, &record, exe);
-            let got = find_in("strip-owner", &l.registered);
+            let got = find_in("strip-owner", &records.borrow());
             let want = want(&l, exe);
             if want.is_empty() {
                 let e = got.expect_err(name).to_string();
                 assert!(
-                    e.contains(&l.registered) && e.contains("PATH"),
+                    e.contains("at-update list") && e.contains("PATH"),
                     "{name}: {e}"
                 );
                 continue;

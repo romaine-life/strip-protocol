@@ -157,7 +157,7 @@ fn an_app_release_says_it_reaches_every_targeted_pc() {
     let for_claude = gostr::cut(&post, FOR_CLAUDE).1;
     for want in [
         "| release at-home-tools | at-home-tools's release run published v1.0.507, then ran at-update on every home PC its at-app.json targets",
-        "| install at-home-tools | this PC's %LOCALAPPDATA%\\\\at-update\\\\tools.json (at-update's record) listed at-home-tools at v1.0.507 or later; strip-owner read no other PC's installs: the other targeted PCs, but any listed away, took it in the release run's delivery job |",
+        "| install at-home-tools | this PC's at-update list (at-update's record) listed at-home-tools at v1.0.507 or later; strip-owner read no other PC's installs: the other targeted PCs, but any listed away, took it in the release run's delivery job |",
     ] {
         assert!(for_claude.contains(want), "{for_claude:?} lacks {want:?}");
     }
