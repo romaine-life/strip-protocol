@@ -13,18 +13,18 @@ name = "strip_protocol"
 
 [dependencies]
 # Go's encoding/json, byte for byte: the socket's JSON is shared with Go programs (ATT-99).
-gojson = { git = "https://forgejo.romaine.life/ordos/gojson", tag = "v0.1.3" }
+gojson = { git = "https://forgejo.romaine.life/ordos/gojson" }
 serde = { version = "1.0.229", features = ["derive"] }
 # Go's path/filepath and path.Base, Go's %q and strings.Cut: the house's ports of them (ATT-52).
-gopath = { git = "https://forgejo.romaine.life/ordos/gopath", tag = "v0.1.5" }
-gostrings = { git = "https://forgejo.romaine.life/ordos/gostrings", tag = "v0.1.7" }
+gopath = { git = "https://forgejo.romaine.life/ordos/gopath" }
+gostrings = { git = "https://forgejo.romaine.life/ordos/gostrings" }
 # Go's time package: times of day in this PC's zone as Go's Windows time.Local gives them,
 # Durations, and a process's start as a Go time.Time.
-gotime = { git = "https://forgejo.romaine.life/ordos/gotime", tag = "v0.1.7" }
+gotime = { git = "https://forgejo.romaine.life/ordos/gotime" }
 # Go's os.UserHomeDir and os.UserCacheDir, worded as Go's when the environment lacks them.
-goos = { git = "https://forgejo.romaine.life/ordos/goos", tag = "v0.1.10" }
+goos = { git = "https://forgejo.romaine.life/ordos/goos" }
 # The world's language: a role that must outlive its starter is started by the world.
-at-language = { git = "https://forgejo.romaine.life/ordos/language", tag = "v0.1.0" }
+at-language = { git = "https://forgejo.romaine.life/ordos/language" }
 # The socket is AF_UNIX on Windows too, which std has only on Unix.
 socket2 = { version = "0.6", features = ["all"] }
 
