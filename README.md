@@ -44,8 +44,8 @@ claude-pane, the PR engine and the rest reach it with `Call`.
 - The in-process hook: inside strip-owner, `UseLocal` hands `Call` and `Hold` to its own
   server (any `Local`), so it answers itself without the socket.
 
-The package is named `records`, so a program moving off agent-tools changes only its import
-path. The SQLite store and the server are
+The names above are the Go package's, from which the crate was converted; the crate's are the
+same in Rust's cases (`call`, `WaitRequest`). The SQLite store and the server are
 [strip-store](https://forgejo.romaine.life/ordos/strip-store), which only strip-owner
 and claude-pane need. The two were agent-tools' `records` package until the split
 ([AGT-85](https://openproject.home.romaine.life/wp/AGT-85),
@@ -54,42 +54,16 @@ unchanged by it, so old and new programs talk over the same socket.
 
 ## Using it
 
-```text
-require forgejo.romaine.life/ordos/strip-protocol v0.1.0
-```
-
-```go
-import "forgejo.romaine.life/ordos/strip-protocol"
-
-var m records.Mark
-err := records.Call("wait", records.WaitRequest{Repo: "ordos/pr"}, &m)
-```
-
-## Testing
-
-`go test ./...`. The client tests start no strip-owner and never reach the live socket or a
-live world (the owner's world is a fake of the test's own); the
-integrity tests run a copy of the test binary at Low integrity on Windows.
-
-## Shipping
-
-A library: the `release-module` topic in
-[pipeline-templates](https://forgejo.romaine.life/romaine-life/pipeline-templates)' `fleet.json`
-tags each merge that changes the code, and every fleet repository whose `go.mod` requires it
-gets a take-up. Forgejo pushes it to its public GitHub copy, which `proxy.golang.org` serves to
-builds outside CI.
-
-## Rust
-
-The same package as a Rust crate, in `rust/` beside the Go
-([ATT-100](https://openproject.home.romaine.life/wp/ATT-100)): every type with the same JSON,
-read and written through [gojson](https://forgejo.romaine.life/ordos/gojson) so Go and
-Rust programs share the socket and the records; notices and posts in the same words, byte for
-byte; the client with the same redial, hold and start rules. The Go stays until its last Go
-user has converted.
+The crate `strip-protocol` in `rust/` ([ATT-100](https://openproject.home.romaine.life/wp/ATT-100)):
+every type with the Go package's JSON, read and written through
+[gojson](https://forgejo.romaine.life/ordos/gojson), so programs share the socket and the records
+with any Go one still running; notices and posts in the same words, byte for byte; the client
+with the same redial, hold and start rules. The Go package went with
+[ORD-50](https://openproject.home.romaine.life/wp/ORD-50), once no Go program imported it;
+v0.1.24 is the last tag with it.
 
 ```toml
-strip-protocol = { git = "https://forgejo.romaine.life/ordos/strip-protocol", tag = "v0.1.8" }
+strip-protocol = { git = "https://forgejo.romaine.life/ordos/strip-protocol", tag = "<this repo's newest tag>" }
 ```
 
 ```rust
@@ -97,12 +71,19 @@ let mut m = strip_protocol::Mark::default();
 strip_protocol::call("wait", &strip_protocol::WaitRequest { repo: "ordos/pr".into(), ..Default::default() }, &mut m)?;
 ```
 
-`cargo test` runs the Go's tests carried over. The comparison with the Go runs both on the same
-cases and fails on any difference it doesn't explain:
+## Testing
+
+`cargo test` runs the Go's tests carried over. The client tests start no strip-owner and never
+reach the live socket or a live world (the owner's world is a fake of the test's own); the
+integrity tests run a copy of the test binary at Low integrity on Windows.
+
+The comparison with the Go runs both on the same cases and fails on any difference it doesn't
+explain. `compare/` is the Go's recorder, a module of its own that takes the Go package at
+v0.1.24:
 
 ```text
 mkdir cmp
-CMP_DIR=$PWD/cmp go test ./compare/ -run TestCompare
+cd compare && CMP_DIR=$PWD/../cmp go test . -run TestCompare && cd ..
 CMP_DIR=$PWD/cmp cargo test --release --test compare -- --nocapture
 ```
 
@@ -110,3 +91,8 @@ The one known difference, counted by the comparison: a non-ASCII commit cut mid-
 held as U+FFFD where Go holds the broken bytes. Socket
 failures are worded as Go's net errors are, but not byte for byte; a detached start uses no
 `SW_HIDE`, which only a GUI program would show.
+
+## Shipping
+
+A library: the `release-module` topic tags each merge that changes the code, and a user takes
+the crate by that tag.
