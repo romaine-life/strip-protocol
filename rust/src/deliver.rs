@@ -322,7 +322,7 @@ impl Target {
                 let wants = format!("{} {version}", path_base(&module));
                 if self.queue_bumps {
                     return format!(
-                        "merge-queue writes {name}'s dependency bump to {wants} onto its main as one commit once that release is tagged, \
+                        "anvil writes {name}'s dependency bump to {wants} onto its main as one commit once that release is tagged, \
 or says on the PR it landed why it couldn't; strip-owner reads {name}'s main on each look, which a push there brings, \
 until its go.mod requires {wants} or newer; then {}",
                         self.releases()
