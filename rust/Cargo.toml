@@ -4,7 +4,7 @@ version = "0.1.27"
 edition = "2024"
 description = "The strip's protocol in Rust, as the Go package records is: what every program that talks to strip-owner shares (ATT-100)"
 license = "MIT"
-repository = "https://forgejo.romaine.life/ordos/strip-protocol"
+repository = "https://forgejo.romaine.life/ix/strip-protocol"
 publish = false
 
 [lib]
@@ -13,20 +13,20 @@ name = "strip_protocol"
 
 [dependencies]
 # Go's encoding/json, byte for byte: the socket's JSON is shared with Go programs (ATT-99).
-gojson = { git = "https://forgejo.romaine.life/ordos/gojson" }
+gojson = { git = "https://forgejo.romaine.life/ix/gojson" }
 serde = { version = "1.0.229", features = ["derive"] }
 # Go's path/filepath and path.Base, Go's %q and strings.Cut: the house's ports of them (ATT-52).
-gopath = { git = "https://forgejo.romaine.life/ordos/gopath" }
-gostrings = { git = "https://forgejo.romaine.life/ordos/gostrings" }
+gopath = { git = "https://forgejo.romaine.life/ix/gopath" }
+gostrings = { git = "https://forgejo.romaine.life/ix/gostrings" }
 # Go's time package: times of day in this PC's zone as Go's Windows time.Local gives them,
 # Durations, and a process's start as a Go time.Time.
-gotime = { git = "https://forgejo.romaine.life/ordos/gotime" }
+gotime = { git = "https://forgejo.romaine.life/ix/gotime" }
 # Go's os.UserHomeDir and os.UserCacheDir, worded as Go's when the environment lacks them.
-goos = { git = "https://forgejo.romaine.life/ordos/goos" }
+goos = { git = "https://forgejo.romaine.life/ix/goos" }
 # at-update list's answer, which find reads (AU-11).
 toml = "0.9.12"
 # The world's language: a role that must outlive its starter is started by the world.
-at-language = { git = "https://forgejo.romaine.life/ordos/language" }
+at-language = { git = "https://forgejo.romaine.life/ix/language" }
 # The socket is AF_UNIX on Windows too, which std has only on Unix.
 socket2 = { version = "0.6", features = ["all"] }
 

@@ -1,8 +1,8 @@
 # strip-protocol
 
-> A library of [ordos](https://forgejo.romaine.life/ordos/ordos): ordos is its first consumer,
+> A library of [ordos](https://forgejo.romaine.life/ix/ix): ordos is its first consumer,
 > and what ordos needs decides a change here. Repositories outside ordos use it too, from
-> `forgejo.romaine.life/ordos/strip-protocol`; what they need comes second.
+> `forgejo.romaine.life/ix/strip-protocol`; what they need comes second.
 
 The strip's protocol: what every program that talks to strip-owner shares. strip-owner holds
 the strip's records (which conversation owns which PR, each PR's state and delivery, each
@@ -46,7 +46,7 @@ claude-pane, the PR engine and the rest reach it with `Call`.
 
 The names above are the Go package's, from which the crate was converted; the crate's are the
 same in Rust's cases (`call`, `WaitRequest`). The SQLite store and the server are
-[strip-store](https://forgejo.romaine.life/ordos/strip-store), which only strip-owner
+[strip-store](https://forgejo.romaine.life/ix/strip-store), which only strip-owner
 and claude-pane need. The two were agent-tools' `records` package until the split
 ([AGT-85](https://openproject.home.romaine.life/wp/AGT-85),
 [AHT-258](https://openproject.home.romaine.life/wp/AHT-258)); the socket's methods and JSON are
@@ -56,14 +56,14 @@ unchanged by it, so old and new programs talk over the same socket.
 
 The crate `strip-protocol` in `rust/` ([ATT-100](https://openproject.home.romaine.life/wp/ATT-100)):
 every type with the Go package's JSON, read and written through
-[gojson](https://forgejo.romaine.life/ordos/gojson), so programs share the socket and the records
+[gojson](https://forgejo.romaine.life/ix/gojson), so programs share the socket and the records
 with any Go one still running; notices and posts in the same words, byte for byte; the client
 with the same redial, hold and start rules. The Go package went with
 [ORD-50](https://openproject.home.romaine.life/wp/ORD-50), once no Go program imported it;
 v0.1.24 is the last tag with it.
 
 ```toml
-strip-protocol = { git = "https://forgejo.romaine.life/ordos/strip-protocol", tag = "<this repo's newest tag>" }
+strip-protocol = { git = "https://forgejo.romaine.life/ix/strip-protocol", tag = "<this repo's newest tag>" }
 ```
 
 ```rust

@@ -1,5 +1,5 @@
 //! The strip's protocol in Rust, as the Go package `records`
-//! (`forgejo.romaine.life/ordos/strip-protocol`) beside it in this repository is:
+//! (`forgejo.romaine.life/ix/strip-protocol`) beside it in this repository is:
 //! what every program that talks to strip-owner shares. The types and their JSON are the
 //! Go's, read and written through gojson, so Go and Rust programs talk over the same socket
 //! and read the same records; notices and posts are the Go's words byte for byte (ATT-100).
