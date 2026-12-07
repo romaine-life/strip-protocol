@@ -163,7 +163,7 @@ fn an_app_release_says_it_reaches_every_targeted_pc() {
     }
 }
 
-// A repo on pipeline-templates' suites takes a release up by merge-queue's bump on its main,
+// A repo on pipeline-templates' suites takes a release up by anvil's bump on its main,
 // which strip-owner starts nothing for (MQ-8).
 #[test]
 fn a_take_up_says_who_bumps_main() {
@@ -175,7 +175,7 @@ fn a_take_up_says_who_bumps_main() {
     };
     let does = queued.does();
     assert!(
-        does.starts_with("merge-queue writes pr's dependency bump to strip-protocol v0.1.5 onto its main as one commit once that release is tagged, or says on the PR it landed why it couldn't; strip-owner reads pr's main on each look, which a push there brings, until its go.mod requires strip-protocol v0.1.5 or newer; then the runs on pr's main")
+        does.starts_with("anvil writes pr's dependency bump to strip-protocol v0.1.5 onto its main as one commit once that release is tagged, or says on the PR it landed why it couldn't; strip-owner reads pr's main on each look, which a push there brings, until its go.mod requires strip-protocol v0.1.5 or newer; then the runs on pr's main")
             && !does.contains("take-up run"),
         "{does}"
     );
@@ -186,7 +186,7 @@ fn a_take_up_says_who_bumps_main() {
     assert!(
         queued
             .does()
-            .starts_with("merge-queue writes pr's dependency bump to lib aaaaaaa onto its main")
+            .starts_with("anvil writes pr's dependency bump to lib aaaaaaa onto its main")
     );
     let mut off = Target {
         repo: "o/tool".into(),

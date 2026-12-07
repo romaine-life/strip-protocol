@@ -1,4 +1,4 @@
-//! The CI load as strip-owner keeps it: Forgejo's jobs waiting or running, merge-queue's
+//! The CI load as strip-owner keeps it: Forgejo's jobs waiting or running, anvil's
 //! line, and the runners (ciload.go and ciline.go).
 
 use crate::events::JobEvent;
@@ -28,7 +28,7 @@ go_struct! {
 }
 
 go_struct! {
-    /// A pull request in merge-queue's line: it carries the `queue` label.
+    /// A pull request in anvil's line: it carries the `queue` label.
     pub struct QueuedPR as "records.QueuedPR" {
         pub repo: String = "repo" as "string",
         pub number: i64 = "number" as "int",
@@ -277,7 +277,7 @@ impl CILoad {
         l
     }
 
-    /// l with q in merge-queue's line, in its place.
+    /// l with q in anvil's line, in its place.
     pub fn with_queued(&self, q: &QueuedPR) -> CILoad {
         let mut l = self.without_queued(&q.url);
         l.queue.push(q.clone());
