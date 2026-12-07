@@ -3,7 +3,7 @@
 
 /// Go's `url.Parse(s)`'s `Path`, none when Go returns an error.
 pub fn path(raw: &str) -> Option<String> {
-    let (u, frag, _) = crate::gostr::cut(raw, "#");
+    let (u, frag) = raw.split_once('#').unwrap_or((raw, ""));
     let path = parse(u)?;
     // The fragment is unescaped too, and a bad escape there fails the parse.
     unescape(frag, Mode::Fragment)?;
@@ -29,14 +29,14 @@ fn parse(raw: &str) -> Option<String> {
     if rest.ends_with('?') && rest.matches('?').count() == 1 {
         rest = &rest[..rest.len() - 1];
     } else {
-        rest = crate::gostr::cut(rest, "?").0;
+        rest = rest.split_once('?').map_or(rest, |(path, _)| path);
     }
     if !rest.starts_with('/') {
         if !scheme.is_empty() {
             // An opaque URL has no path.
             return Some(String::new());
         }
-        let segment = crate::gostr::cut(rest, "/").0;
+        let segment = rest.split_once('/').map_or(rest, |(segment, _)| segment);
         if segment.contains(':') {
             return None;
         }
@@ -83,9 +83,11 @@ fn parse_authority(authority: &str) -> Option<()> {
         if !valid_userinfo(u) {
             return None;
         }
-        let (user, pass, has) = crate::gostr::cut(u, ":");
+        let (user, pass) = u
+            .split_once(':')
+            .map_or((u, None), |(user, pass)| (user, Some(pass)));
         unescape(user, Mode::Path)?;
-        if has {
+        if let Some(pass) = pass {
             unescape(pass, Mode::Path)?;
         }
     }

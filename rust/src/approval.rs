@@ -37,11 +37,6 @@ go_struct! {
     }
 }
 
-/// Go's `%q` of a string: quoted, with Go's escapes (gostrings', ATT-52).
-pub(crate) fn go_quote(s: &str) -> String {
-    gostrings::strconv::quote(s)
-}
-
 impl ApprovalRequest {
     /// What is wrong with the request, none for nothing. The scope's grammar is auth's to
     /// check, which refuses one it doesn't take before the request is filed.
@@ -56,9 +51,9 @@ impl ApprovalRequest {
         }
         if !APPROVAL_KINDS.contains(&self.kind.as_str()) {
             return Err(format!(
-                "--kind is {}, not {}",
+                "--kind is {}, not {:?}",
                 APPROVAL_KINDS.join(", "),
-                go_quote(&self.kind)
+                self.kind,
             ));
         }
         if self.kind == APPROVAL_SCOPED && self.scope.trim().is_empty() {

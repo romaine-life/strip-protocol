@@ -8,7 +8,7 @@ use crate::deliver::{
     STAGE_INSTALL, Usual,
 };
 use crate::deliver::{clock_at, took};
-use crate::gostr::{cut, cut_width, link_text, path_base, table_cell};
+use crate::gostr::{cut_width, link_text, path_base, table_cell};
 use crate::note::{
     CHECK_FAILED, CHECK_NEVER_RAN, CHECK_PASSED, CHECK_RUNNING, CHECK_SKIPPED, CHECK_WAITING,
     CHECK_WARNING, Check, Note, StepToCome,
@@ -137,7 +137,10 @@ pub fn hold_heading(n: &Note) -> String {
     match n.phase() {
         PHASE_CI => "Checks running".to_string(),
         PHASE_MERGE => {
-            let place = cut(&n.queue, ",").0;
+            let place = n
+                .queue
+                .split_once(',')
+                .map_or(n.queue.as_str(), |(place, _)| place);
             if !place.is_empty() {
                 return format!("Waiting to merge, {place}");
             }
@@ -420,13 +423,13 @@ fn check_rank(state: &str) -> i64 {
 
 /// The checks' names without their workflow, when they all share one.
 fn check_names(checks: &[Check]) -> Vec<String> {
-    let workflow = cut(&checks[0].name, " / ").0;
+    let first = &checks[0].name;
+    let workflow = first.split_once(" / ").map_or(first.as_str(), |(w, _)| w);
     let mut names = Vec::with_capacity(checks.len());
     for c in checks {
-        let (w, name, found) = cut(&c.name, " / ");
-        if !found || w != workflow {
+        let Some((_, name)) = c.name.split_once(" / ").filter(|(w, _)| *w == workflow) else {
             return checks.iter().map(|c| c.name.clone()).collect();
-        }
+        };
         names.push(name.to_string());
     }
     names

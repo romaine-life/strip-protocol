@@ -1,7 +1,7 @@
 //! A PR handed over isn't finished when it merges: strip-owner follows it until it is
 //! delivered (AHT-69). The Go's deliver.go, its words kept exactly.
 
-use crate::gostr::{cut, cut_width, first_line, link_text, path_base, plain, short, table_cell};
+use crate::gostr::{cut_width, first_line, link_text, path_base, plain, short, table_cell};
 use crate::note::Note;
 use crate::notice::{FOR_CLAUDE, add_row, table};
 use crate::omit;
@@ -209,7 +209,7 @@ fn waiting(doing: String, step: &'static str, subject: String, stage: &'static s
 
 /// The module and version a target needs, the version cut to 7 where it is a commit.
 fn needs(t: &Target) -> (String, String, bool) {
-    let (module, version, _) = cut(&t.needs, " ");
+    let (module, version) = t.needs.split_once(' ').unwrap_or((t.needs.as_str(), ""));
     let commit = version.len() == 40;
     let version = if commit {
         short(version, 7).into_owned()

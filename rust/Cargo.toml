@@ -17,7 +17,6 @@ gojson = { git = "https://forgejo.romaine.life/ix/gojson" }
 serde = { version = "1.0.229", features = ["derive"] }
 # Go's path/filepath and path.Base, Go's %q and strings.Cut: the house's ports of them (ATT-52).
 gopath = { git = "https://forgejo.romaine.life/ix/gopath" }
-gostrings = { git = "https://forgejo.romaine.life/ix/gostrings" }
 # Go's time package: times of day in this PC's zone as Go's Windows time.Local gives them,
 # Durations, and a process's start as a Go time.Time.
 gotime = { git = "https://forgejo.romaine.life/ix/gotime" }

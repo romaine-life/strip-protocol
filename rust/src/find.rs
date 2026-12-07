@@ -93,7 +93,7 @@ fn in_records(file: &str, registered: &[(String, String)]) -> String {
 
 /// Go's `exec.LookPath(file)` for a file named without a folder, as find asks it.
 pub(crate) fn look_path(file: &str) -> Result<String, String> {
-    let quoted = crate::approval::go_quote(file);
+    let quoted = format!("{file:?}");
     if cfg!(windows) {
         let exts = path_ext();
         if file.contains([':', '\\', '/']) {

@@ -6,10 +6,6 @@ pub fn path_base(p: &str) -> String {
     gopath::unix::base(p)
 }
 
-/// Go's `strings.Cut`: before and after the first `sep`, and whether it was there
-/// (gostrings', ATT-52; kept under this name for the crates that call it here).
-pub use gostrings::strings::cut;
-
 /// s in at most width characters, ending in … where it was cut.
 pub(crate) fn cut_width(s: &str, width: usize) -> String {
     if s.chars().count() <= width {
@@ -21,7 +17,8 @@ pub(crate) fn cut_width(s: &str, width: usize) -> String {
 
 /// The first line of s, white space trimmed first.
 pub(crate) fn first_line(s: &str) -> &str {
-    cut(s.trim(), "\n").0
+    let s = s.trim();
+    s.split_once('\n').map_or(s, |(first, _)| first)
 }
 
 /// s with its line breaks as spaces: every run of white space one space, none at the ends,

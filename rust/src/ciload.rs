@@ -411,11 +411,13 @@ impl CIJob {
     /// The number of the run the job belongs to, read from its page, or 0 when the page
     /// doesn't say.
     pub fn run(&self) -> i64 {
-        let (_, rest, ok) = crate::gostr::cut(&self.url, "/actions/runs/");
-        if !ok {
+        let Some((_, rest)) = self.url.split_once("/actions/runs/") else {
             return 0;
-        }
-        crate::gostr::cut(rest, "/").0.parse::<i64>().unwrap_or(0)
+        };
+        rest.split_once('/')
+            .map_or(rest, |(run, _)| run)
+            .parse::<i64>()
+            .unwrap_or(0)
     }
 }
 
