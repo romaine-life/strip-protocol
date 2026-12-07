@@ -227,14 +227,14 @@ fn a_wait_survives_a_restart() {
         }
     }));
     let mut m = Mark::default();
-    call("mark", "ordos/pr", &mut m).unwrap();
+    call("mark", "ix/pr", &mut m).unwrap();
     assert_eq!(m.seq, 7);
     first.wait_for();
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let mut seq: u64 = 0;
         let w = WaitRequest {
-            repo: "ordos/pr".into(),
+            repo: "ix/pr".into(),
             seq: 7,
             seconds: 60,
         };
@@ -266,7 +266,7 @@ fn a_wait_survives_a_restart() {
     let r = second.wait_for();
     let repo: String = params(&r);
     assert!(
-        r.method == "mark" && repo == "ordos/pr",
+        r.method == "mark" && repo == "ix/pr",
         "{} {repo}",
         r.method
     );
@@ -331,7 +331,7 @@ fn a_state_change_that_drops_is_not_asked_twice() {
     }));
     let g = GiveRequest {
         note: Note {
-            repo: "ordos/pr".into(),
+            repo: "ix/pr".into(),
             number: 1,
             ..Note::default()
         },
@@ -353,7 +353,7 @@ fn an_owner_that_never_comes_back_fails_at_the_deadline() {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let w = WaitRequest {
-            repo: "ordos/pr".into(),
+            repo: "ix/pr".into(),
             seq: 1,
             seconds: 60,
         };
@@ -387,7 +387,7 @@ fn an_error_answer_is_not_asked_again() {
         let _ = (&**c).write_all(&gojson::encode_line(&r, true).unwrap());
     }));
     let n = Note {
-        repo: "ordos/pr".into(),
+        repo: "ix/pr".into(),
         number: 1,
         ..Note::default()
     };

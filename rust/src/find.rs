@@ -280,7 +280,7 @@ pub fn start_beside(name: &str, args: &[&str]) -> Result<(), Error> {
 
 /// Asks a world to start role name with args (at_language::role::start). Every program that
 /// reaches strip-owner is a role of the world's one executable, so the world runs the role from
-/// its own build's ordos.exe, never a program found by name (ordos.md 2.1). And the world starts
+/// its own build's ix.exe, never a program found by name (ix.md 2.1). And the world starts
 /// it, in a container of its own the world owns, rather than this process starting it detached:
 /// a process that must outlive its starter asks the world to start it as a role, and never
 /// leaves its starter's job or console (kb ordos-container-is-lifetime).
@@ -326,7 +326,7 @@ mod tests {
     #[test]
     fn listed_paths_reads_at_update_list() {
         let text = r#"[strip-owner]
-repo = "ordos/strip-owner"
+repo = "ix/strip-owner"
 tag = "v0.1.80"
 kind = "program"
 entry = "strip-owner.exe"

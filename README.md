@@ -1,7 +1,7 @@
 # strip-protocol
 
-> A library of [ordos](https://forgejo.romaine.life/ix/ix): ordos is its first consumer,
-> and what ordos needs decides a change here. Repositories outside ordos use it too, from
+> A library of [ix](https://forgejo.romaine.life/ix/ix): ix is its first consumer,
+> and what ix needs decides a change here. Repositories outside ix use it too, from
 > `forgejo.romaine.life/ix/strip-protocol`; what they need comes second.
 
 The strip's protocol: what every program that talks to strip-owner shares. strip-owner holds
@@ -68,7 +68,7 @@ strip-protocol = { git = "https://forgejo.romaine.life/ix/strip-protocol", tag =
 
 ```rust
 let mut m = strip_protocol::Mark::default();
-strip_protocol::call("wait", &strip_protocol::WaitRequest { repo: "ordos/pr".into(), ..Default::default() }, &mut m)?;
+strip_protocol::call("wait", &strip_protocol::WaitRequest { repo: "ix/pr".into(), ..Default::default() }, &mut m)?;
 ```
 
 ## Testing
