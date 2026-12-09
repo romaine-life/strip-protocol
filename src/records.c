@@ -110,7 +110,7 @@ STATUS enum status sproto_bytes_decode(str text, struct buf *out, struct error *
             have = 0;
         }
     }
-    if (have == 1 || (have > 0 && (size_t)(have + (int)pad) != 4) || (have == 0 && pad > 0)) {
+    if (have == 1 || (have > 0 && (size_t)have + pad != 4) || (have == 0 && pad > 0)) {
         error_set(err, "illegal base64 data at input byte %zu", at);
         return status_failed;
     }
