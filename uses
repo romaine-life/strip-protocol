@@ -1,0 +1,14 @@
+# What strip-protocol builds against (pipeline-templates suites/c/uses.mjs): a world component as
+# <owner/repo>, an outside library by its name on the world's list (ix/ix release/outside.pin).
+ix/base
+# The records' JSON, read and written as Go's encoding/json did through gojson.
+ix/decl
+# The owner's world: its subscription to strip-owner's signal, the role it starts, and a role a
+# caller has the world start.
+ix/language
+# strip-owner's socket (AF_UNIX on every OS), its deadlines, the state folder, the clock and zone,
+# the hold's keeper thread, and the caller's integrity.
+ix/platform
+# platform's headers name logline's levels in their log calls, so strip-protocol reads logline's
+# header through them.
+ix/logline
