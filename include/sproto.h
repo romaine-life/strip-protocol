@@ -762,7 +762,9 @@ STATUS enum status sproto_await_owner(uint64_t within_ms, struct error *err);
 // Has the world this caller runs in (or the PC's world, for a caller in none) start the owner,
 // strip-owner serve, as a role of its own, and doesn't wait for it.
 STATUS enum status sproto_start(struct error *err);
-// Has the world this process is in start its role name with args, and doesn't wait for it.
+// Has the world this caller is in start its app name with args (role start -R: in the one process,
+// an app of the table on a thread of its own), and doesn't wait for it. An app of the world asks
+// through its thread's World (lang_world_current); a command typed outside dials the world it runs in.
 STATUS enum status sproto_role_start(str name, const str *args, size_t count, struct error *err);
 
 #endif

@@ -26,7 +26,8 @@ its API in [`include/sproto.h`](include/sproto.h). The Rust is in this repositor
 - The client: `sproto_call` / `sproto_call_for` / `sproto_call_json` over the socket at
   `sproto_socket_path`, `sproto_hold` for a live hold, `sproto_wait_wake` for a pr-wake hook's
   wait, `sproto_start` to have the world start strip-owner, `sproto_await_owner` to wait for it
-  to listen, and `sproto_role_start` to have the caller's world start a role.
+  to listen, and `sproto_role_start` to have the caller's world start an app (`role start -R`; in the one
+  process an app asks through its thread's World, a command typed outside dials its world).
 - Waiting for the owner: a call that finds no owner listening waits to be told it is, then
   dials once; our pieces never poll each other (kb ordos-no-polling-between-our-pieces).
   strip-owner serve signals the channel `strip-owner` (`SPROTO_OWNER_CHANNEL`) in its world once

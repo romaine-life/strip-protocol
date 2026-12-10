@@ -290,20 +290,44 @@ STATUS enum status sproto_start(struct error *err) {
     return s;
 }
 
-STATUS enum status sproto_role_start(str name, const str *args, size_t count, struct error *err) {
-    struct platform_caller_facts f;
-    struct lang_caller_facts facts = caller_facts(&f);
-    struct lang_mine mine = {0};
-    struct lang_world_error werr;
-    enum status s = lang_world_connect_caller(alloc_heap(), buf_str(&f.ix), &facts, &mine, &werr);
-    platform_caller_facts_drop(&f);
+// Has w start the app name with args, as role start -R does: in the one process, an app of the
+// world's table runs on a thread of its own (entry's record, ORD-684).
+STATUS static enum status role_start_in(struct lang_world *w, str name, const str *args, size_t count,
+                                        struct lang_world_error *werr) {
+    struct allocator *heap = alloc_heap();
+    struct lang_program program = {0};
+    lang_strs_push(heap, &program.argv, name);
+    for (size_t i = 0; i < count; i++) {
+        lang_strs_push(heap, &program.argv, args[i]);
+    }
+    struct lang_role_start start = {.program = &program, .role = true};
+    struct lang_role_instance *started = nullptr;
+    enum status s = lang_world_role_start(w, &start, &started, werr);
+    lang_strs_drop(heap, &program.argv);
     if (s == status_ok) {
-        struct lang_role_instance *started = nullptr;
-        s = lang_self_start(mine.world, name, args, count, &started, &werr);
+        lang_free(heap, &lang_role_instance_desc, started);
+    }
+    return s;
+}
+
+STATUS enum status sproto_role_start(str name, const str *args, size_t count, struct error *err) {
+    struct lang_world_error werr;
+    enum status s;
+    struct lang_world *current = lang_world_current();
+    if (current != nullptr) {
+        // An app of the world in process asks through its own World.
+        s = role_start_in(current, name, args, count, &werr);
+    } else {
+        // A command typed outside the world (ix.md §4.2) dials the world it runs in.
+        struct platform_caller_facts f;
+        struct lang_caller_facts facts = caller_facts(&f);
+        struct lang_mine mine = {0};
+        s = lang_world_connect_caller(alloc_heap(), buf_str(&f.ix), &facts, &mine, &werr);
+        platform_caller_facts_drop(&f);
         if (s == status_ok) {
-            lang_free(alloc_heap(), &lang_role_instance_desc, started);
+            s = role_start_in(mine.world, name, args, count, &werr);
+            lang_mine_drop(&mine);
         }
-        lang_mine_drop(&mine);
     }
     if (s != status_ok) {
         str why = error_text(&werr.text);
