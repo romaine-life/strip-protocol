@@ -430,10 +430,10 @@ TEST(a_wait_survives_a_restart) {
     struct owner *first = listen_owner(answer_mark_7);
     struct sproto_mark m = {0};
     struct error err;
-    must(sproto_call(STR("mark"), STR("\"ordos/pr\""), &sproto_mark_decl, &m, alloc_heap(), &err), &err);
+    must(sproto_call(STR("mark"), STR("\"ix/pr\""), &sproto_mark_decl, &m, alloc_heap(), &err), &err);
     EXPECT_EQ(m.seq, 7);
     wait_for(first, nullptr, nullptr);
-    struct call c = {.method = "wait", .params = "{\"Repo\":\"ordos/pr\",\"Seq\":7,\"Seconds\":60}",
+    struct call c = {.method = "wait", .params = "{\"Repo\":\"ix/pr\",\"Seq\":7,\"Seconds\":60}",
                      .timeout_ms = 60000};
     struct platform_thread *t = start_call(&c);
     struct buf method = fresh();
@@ -448,7 +448,7 @@ TEST(a_wait_survives_a_restart) {
     buf_clear(&method);
     wait_for(second, &method, &params);
     EXPECT_STR_EQ(B(method), STR("mark"));
-    EXPECT_STR_EQ(B(params), STR("\"ordos/pr\""));
+    EXPECT_STR_EQ(B(params), STR("\"ix/pr\""));
     buf_drop(&params);
     buf_drop(&method);
     call_drop(&c, t);
@@ -535,7 +535,7 @@ TEST(a_state_change_that_drops_is_not_asked_twice) {
     struct owner *o = listen_owner(answer_drop);
     struct error err;
     enum status got =
-        sproto_call(STR("give"), STR("{\"note\":{\"repo\":\"ordos/pr\",\"number\":1},\"from\":\"a\",\"to\":\"b\"}"),
+        sproto_call(STR("give"), STR("{\"note\":{\"repo\":\"ix/pr\",\"number\":1},\"from\":\"a\",\"to\":\"b\"}"),
                     nullptr, nullptr, alloc_heap(), &err);
     CHECK_NE(got, status_ok);
     EXPECT_CONTAINS(error_text(&err), "give isn't asked twice");
@@ -550,7 +550,7 @@ TEST(an_owner_that_never_comes_back_fails_at_the_deadline) {
     test_socket(&s, 1000);
     struct owner *o = listen_owner(hang);
     uint64_t began = platform_timer_ms();
-    struct call c = {.method = "wait", .params = "{\"Repo\":\"ordos/pr\",\"Seq\":1,\"Seconds\":60}",
+    struct call c = {.method = "wait", .params = "{\"Repo\":\"ix/pr\",\"Seq\":1,\"Seconds\":60}",
                      .timeout_ms = 60000};
     struct platform_thread *t = start_call(&c);
     wait_for(o, nullptr, nullptr);
@@ -581,7 +581,7 @@ TEST(an_error_answer_is_not_asked_again) {
     test_socket(&s, 10000);
     struct owner *o = listen_owner(answer_drop_then_refuse);
     struct error err;
-    enum status got = sproto_call(STR("note"), STR("{\"repo\":\"ordos/pr\",\"number\":1}"), nullptr, nullptr,
+    enum status got = sproto_call(STR("note"), STR("{\"repo\":\"ix/pr\",\"number\":1}"), nullptr, nullptr,
                                   alloc_heap(), &err);
     CHECK_NE(got, status_ok);
     EXPECT_STR_EQ(error_text(&err), STR("a PR record needs its URL"));
