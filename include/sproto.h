@@ -337,8 +337,6 @@ void sproto_table_cell(str s, struct buf *out);
 #define SPROTO_STEP_APPLYING "applying"
 #define SPROTO_STEP_INSTALLING "installing"
 
-// Where a PC's installs are read, as the delivery's Claude rows name it (AU-11).
-#define SPROTO_INSTALLED_RECORD "at-update list (at-update's record)"
 // The release run's job that delivers a release to the home PCs.
 #define SPROTO_JOB_DELIVER "deliver"
 
@@ -438,7 +436,8 @@ DECL_RECORD(sproto_delivery, SPROTO_DELIVERY);
 // appended. Empty when it waits for nothing.
 void sproto_target_step(const struct sproto_target *t, struct buf *doing, struct buf *stage);
 // What the target's current step does, "" when it waits for nothing; what its step of stage
-// does; what installs its release on a home PC ("at-update", AHT-231). Appended to out.
+// does; what installs its release on a home PC ("at-update", AHT-231), whose list is where a PC's
+// installs are read (AU-11): the steps' words name it only from here (ORD-952). Appended to out.
 void sproto_target_does(const struct sproto_target *t, struct buf *out);
 void sproto_target_does_stage(const struct sproto_target *t, str stage, struct buf *out);
 str sproto_target_installer(const struct sproto_target *t);
