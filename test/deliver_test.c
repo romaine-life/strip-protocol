@@ -98,17 +98,17 @@ TEST(an_app_release_says_it_reaches_every_targeted_pc) {
         target("{\"repo\":\"o/at-home-tools\",\"homeSync\":true,\"deliveryJob\":\"" SPROTO_JOB_DELIVER "\"}");
     struct buf does = fresh();
     sproto_target_does(&releasing, &does);
-    EXPECT_CONTAINS(B(does), "then runs at-update on every home PC its at-app.json targets");
+    EXPECT_CONTAINS(B(does), "then runs at-update on every home PC its manifest targets");
     EXPECT_CONTAINS(B(does), "(pipeline-templates' release suite, job deliver)");
     struct sproto_target kept_t = target("{\"repo\":\"o/at-home-tools\",\"homeSync\":true}");
     struct buf kept = fresh();
     sproto_target_does(&kept_t, &kept);
-    EXPECT_CONTAINS(B(kept), "then runs at-update on every home PC its at-app.json targets (pipeline-templates' "
+    EXPECT_CONTAINS(B(kept), "then runs at-update on every home PC its manifest targets (pipeline-templates' "
                              "release suite, job deliver)");
     EXPECT_NOT_CONTAINS(B(kept), "home-sync installing");
     struct buf then = fresh();
     sproto_target_ahead(&releasing, &then);
-    EXPECT_CONTAINS(B(then), "at-update installing it on each home PC its at-app.json targets");
+    EXPECT_CONTAINS(B(then), "at-update installing it on each home PC its manifest targets");
     EXPECT(ends_with(B(then), "Release complete, once every repo the change reaches is done"));
 
     struct sproto_target installing =
@@ -128,7 +128,7 @@ TEST(an_app_release_says_it_reaches_every_targeted_pc) {
                         "{\"name\":\"upstairspc\",\"version\":\"v1.0.507\"}]}");
     buf_clear(&does);
     sproto_target_does(&installing, &does);
-    EXPECT_CONTAINS(B(does), "at-update on each home PC the app's at-app.json targets (of "
+    EXPECT_CONTAINS(B(does), "at-update on each home PC the app's manifest targets (of "
                              "shell-config-profile-home's machine/state.json) installs at-home-tools v1.0.507");
     struct buf did = fresh();
     sproto_target_did(&installing, STR(SPROTO_STAGE_INSTALL), &did);
@@ -146,7 +146,7 @@ TEST(an_app_release_says_it_reaches_every_targeted_pc) {
     str for_claude;
     (void)sproto_cut(B(post), STR(SPROTO_FOR_CLAUDE), &before, &for_claude);
     EXPECT_CONTAINS(for_claude, "| release at-home-tools | at-home-tools's release run published v1.0.507, then ran "
-                                "at-update on every home PC its at-app.json targets");
+                                "at-update on every home PC its manifest targets");
     EXPECT_CONTAINS(for_claude, "| install at-home-tools | this PC's at-update list (at-update's record) listed "
                                 "at-home-tools at v1.0.507 or later; strip-owner read no other PC's installs: the "
                                 "other targeted PCs, but any listed away, took it in the release run's delivery job |");

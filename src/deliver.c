@@ -263,7 +263,7 @@ static void releases(const struct sproto_target *t, struct buf *out) {
     str installer = sproto_target_installer(t);
     if (t->delivers) {
         fill(out,
-             "the release run on {0}'s main publishes its release, then runs {1} on every home PC its at-app.json "
+             "the release run on {0}'s main publishes its release, then runs {1} on every home PC its manifest "
              "targets ({2}) and passes only once each targeted PC's {1} has taken the release, a PC "
              "home-sync/checked-out.json lists as away excepted",
              (str[]){name, installer, delivery_job()});
@@ -341,7 +341,7 @@ void sproto_target_does_stage(const struct sproto_target *t, str stage, struct b
         }
         if (t->pcs.len > 0) {
             fill(out,
-                 "{0} on each home PC the app's at-app.json targets (of shell-config-profile-home's "
+                 "{0} on each home PC the app's manifest targets (of shell-config-profile-home's "
                  "machine/state.json) installs {1} and says so on ntfy's activity topic; a PC's word is that, or the "
                  "release run's delivery job's line for it naming the app at the release (its cleanup lines aren't its "
                  "result), or once the job ends, its run there finishing; the step ends when every targeted PC has "
@@ -350,8 +350,8 @@ void sproto_target_does_stage(const struct sproto_target *t, str stage, struct b
                  (str[]){installer, buf_str(&what)});
         } else {
             fill(out,
-                 "{0} installs {1} on this PC; the step ends when this PC's " SPROTO_INSTALLED_RECORD
-                 " lists it at that release or later. strip-owner reads no other PC's installs",
+                 "{0} installs {1} on this PC; the step ends when this PC's {0} list ({0}'s record) lists it at "
+                 "that release or later. strip-owner reads no other PC's installs",
                  (str[]){installer, buf_str(&what)});
         }
         if (t->delivers) {
@@ -369,7 +369,7 @@ void sproto_target_did(const struct sproto_target *t, str stage, struct buf *out
     buf_init(&pcs, alloc_heap());
     if (t->delivers) {
         fill(&pcs,
-             ", then ran {0} on every home PC its at-app.json targets ({1}), passing only once each targeted PC's {0} "
+             ", then ran {0} on every home PC its manifest targets ({1}), passing only once each targeted PC's {0} "
              "had taken it, a PC home-sync/checked-out.json lists as away excepted",
              (str[]){installer, delivery_job()});
     }
@@ -423,9 +423,9 @@ void sproto_target_did(const struct sproto_target *t, str stage, struct buf *out
         } else {
             str tool = t->tool.len == 0 ? name : buf_str(&t->tool);
             fill(out,
-                 "this PC's " SPROTO_INSTALLED_RECORD " listed {0} at {1} or later; strip-owner read no other PC's "
+                 "this PC's {2} list ({2}'s record) listed {0} at {1} or later; strip-owner read no other PC's "
                  "installs",
-                 (str[]){tool, buf_str(&t->tag)});
+                 (str[]){tool, buf_str(&t->tag), installer});
             if (t->delivers) {
                 buf_put(out, STR(": the other targeted PCs, but any listed away, took it in the release run's "
                                  "delivery job"));
@@ -485,7 +485,7 @@ void sproto_target_ahead(const struct sproto_target *t, struct buf *out) {
         AHEAD_STEP();
     }
     if (!install) {
-        fill(&step, "{0} installing it on each home PC its at-app.json targets, where it is an app",
+        fill(&step, "{0} installing it on each home PC its manifest targets, where it is an app",
              (str[]){sproto_target_installer(t)});
         AHEAD_STEP();
     }
