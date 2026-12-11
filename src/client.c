@@ -319,7 +319,7 @@ static bool exchange(struct conn *c, uint64_t timeout_ms, str method, str params
 // Reaches the owner. When none answers it waits for one to listen, up to within_ms (0: as long as
 // it takes), then dials once. A caller at Medium integrity or above has the world start one
 // (await_owner). One below, a Claude session's tools on Windows, never starts one, which would run
-// at Low too: it asks its own at-claude host to wait for it.
+// at Low too: it asks its own claude-harness host to wait for it.
 STATUS static enum status reach(uint64_t within_ms, struct platform_stream *out, struct error *err) {
     struct buf path;
     buf_init(&path, alloc_heap());

@@ -54,7 +54,7 @@ static size_t count(str s, str part) {
 }
 
 // ATC-183: the post lists ten checks, what needs looking at first, then a row counting the rest,
-// which follow it for at-claude to open (ATC-223).
+// which follow it for claude-harness to open (ATC-223).
 TEST(the_hold_post_lists_ten_checks) {
     struct buf json = fresh();
     buf_put(&json, STR("{\"title\":\"t\",\"url\":\"u\",\"state\":\"CI running\",\"opened\":100,\"ciStarted\":100,"

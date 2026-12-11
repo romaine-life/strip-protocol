@@ -262,10 +262,10 @@ STATUS enum status sproto_await_owner(uint64_t within_ms, struct error *err) {
 STATUS enum status sproto_await_through_host(uint64_t within_ms, struct error *err) {
     (void)within_ms;
     // Not ported (ORD-166): the Rust ran at-claude await-owner and read what it said, and starting
-    // an outsider and reading its output is at-claude's and ix/shell's alone.
+    // an outsider and reading its output is claude-harness's and ix/shell's alone.
     error_set(err, "this process runs below Medium integrity, as a Claude session's tools do, so it can't have the "
-                   "world start the owner, and has no at-claude host to wait for it: asking at-claude's host "
-                   "(at-claude await-owner) isn't in the C port (ORD-166)");
+                   "world start the owner, and has no claude-harness host to wait for it: asking claude-harness's host "
+                   "(claude-harness await-owner) isn't in the C port (ORD-166)");
     return status_failed;
 }
 

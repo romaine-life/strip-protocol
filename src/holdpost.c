@@ -1,5 +1,5 @@
-// What at-claude's held block shows while strip-owner holds a session (ATC-183): for one PR, a bold
-// heading saying what is under way and the PR by its linked title, then its steps from opening
+// What claude-harness's held block shows while strip-owner holds a session (ATC-183): for one PR, a
+// bold heading saying what is under way and the PR by its linked title, then its steps from opening
 // on, and beside them its checks.
 #include "internal.h"
 

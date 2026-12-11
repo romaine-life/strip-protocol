@@ -245,7 +245,7 @@ bool sproto_note_releasing(const struct sproto_note *n);
 // Something the panel shows as running time is still under way: its CI, its release or a check.
 bool sproto_note_running(const struct sproto_note *n);
 
-// The phases of a PR handed over, as at-claude's "Waiting on ..." row names them (AGT-48).
+// The phases of a PR handed over, as claude-harness's "Waiting on ..." row names them (AGT-48).
 #define SPROTO_PHASE_CI "CI"
 #define SPROTO_PHASE_MERGE "merge"
 #define SPROTO_PHASE_MAIN_CI "main CI"
@@ -491,11 +491,11 @@ void sproto_rows_drop(struct sproto_rows *rows);
 
 // ---- the held post (holdpost.go, ATC-183)
 
-// In a table row's first cell, makes it the row at-claude shows for the rows after it until a
+// In a table row's first cell, makes it the row claude-harness shows for the rows after it until a
 // click opens them (ATC-223).
 #define SPROTO_FOLD_MARK "<!-- fold -->"
 
-// A cell's time so far, which at-claude counts up each second ("<!-- since N -->").
+// A cell's time so far, which claude-harness counts up each second ("<!-- since N -->").
 void sproto_since_mark(int64_t at, struct buf *out);
 
 // Drops the head's checks that say nothing from the held post.
@@ -706,8 +706,8 @@ struct sproto_local {
 void sproto_use_local(const struct sproto_local *local);
 
 // The client's settings tests change: how a caller at Medium integrity or above waits for the
-// owner to listen (sproto_await_owner), how one below waits (its own at-claude host), how long a
-// dropped call waits for the owner again, and the process's integrity level. nullptr restores the
+// owner to listen (sproto_await_owner), how one below waits (its own claude-harness host), how long
+// a dropped call waits for the owner again, and the process's integrity level. nullptr restores the
 // defaults.
 struct sproto_settings {
     enum status (*await_owner)(uint64_t within_ms, struct error *err);

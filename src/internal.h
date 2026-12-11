@@ -95,8 +95,8 @@ STATUS enum status sproto_dial_socket(str path, struct platform_stream *out, str
 // with the connection still open (out), redialling where a dropped call may be asked again.
 STATUS enum status sproto_dial(uint64_t timeout_ms, str method, str params, bool after_drop,
                                struct sproto_response *r, struct platform_stream *out, struct error *err);
-// How a caller below Medium integrity waits for the owner: through its own at-claude host, which
-// isn't ported (ORD-166), so it fails saying so.
+// How a caller below Medium integrity waits for the owner: through its own claude-harness host,
+// which isn't ported (ORD-166), so it fails saying so.
 STATUS enum status sproto_await_through_host(uint64_t within_ms, struct error *err);
 
 #endif
