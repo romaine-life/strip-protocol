@@ -97,9 +97,9 @@ decl_drop(&sproto_mark_decl, &m);
 
 - Not ported (ORD-166): finding a house program where at-update installed it (`find`,
   `find_in`, `look_path`, `listed_paths`); the caller has its world start it instead
-  (`sproto_role_start`). A caller below Medium integrity can't have at-claude's host wait for
-  the owner (`at-claude await-owner`), as starting an outsider and reading its output is
-  at-claude's and ix/shell's alone: it fails saying so. `Process` (a process's image, parent,
+  (`sproto_role_start`). A caller below Medium integrity can't have claude-harness's host wait for
+  the owner (`claude-harness await-owner`), as starting an outsider and reading its output is
+  claude-harness's and ix/shell's alone: it fails saying so. `Process` (a process's image, parent,
   creation time and integrity by its id), which only strip-store's server used to read a socket
   peer's integrity, is ix/platform's to give.
 - JSON is written as serde_json wrote it (Go's HTML escaping isn't kept), and keys match exactly,
