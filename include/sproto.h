@@ -756,10 +756,12 @@ void sproto_release_call(struct sproto_release *release);
 // within_ms passes (0: as long as it takes). It is told, never asks again: it subscribes to the
 // world's signals, starts the owner, and waits for the owner's signal, or for the copy it started
 // to say it is ready or to end. The caller needs the world, so it runs at Medium integrity or
-// above.
+// above. An app in the world's own process asks on its run thread's World (lang_world_current),
+// which it never closes: a copy it started that hasn't listened within_ms is ended (ORD-1004).
 STATUS enum status sproto_await_owner(uint64_t within_ms, struct error *err);
 // Has the world this caller runs in (or the PC's world, for a caller in none) start the owner,
-// strip-owner serve, as a role of its own, and doesn't wait for it.
+// strip-owner serve, as a role of its own, and doesn't wait for it. An app in the world's own
+// process asks through its run thread's World (lang_world_current).
 STATUS enum status sproto_start(struct error *err);
 // Has the world this caller is in start its app name with args (role start -R: in the one process,
 // an app of the table on a thread of its own), and doesn't wait for it. An app of the world asks
