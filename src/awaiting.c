@@ -20,9 +20,50 @@ static struct lang_caller_facts caller_facts(struct platform_caller_facts *f) {
     };
 }
 
+// The name of the world w is, from the socket it listens on (a Query of socket_path with no
+// target), appended to name.
+STATUS static enum status world_name_of(struct lang_world *w, struct buf *name, struct error *err) {
+    struct allocator *a = alloc_heap();
+    struct lang_field_ref field = {0};
+    lang_field_ref_set_known(&field, lang_field_socket_path);
+    struct lang_query q = {.fields = {&field, 1}};
+    struct lang_record *r = nullptr;
+    struct lang_world_error werr;
+    if (lang_world_query(w, &q, &r, &werr) != status_ok) {
+        *err = werr.text;
+        return status_failed;
+    }
+    str path = {0};
+    for (size_t i = 0; i < r->values.len && path.len == 0; i++) {
+        const str *text = r->values.items[i].value != nullptr ? lang_value_get_text(r->values.items[i].value) : nullptr;
+        if (text != nullptr) {
+            path = *text;
+        }
+    }
+    enum status s = status_ok;
+    if (!lang_world_in(path, name)) {
+        error_set(err, "the world this runs in has a socket that names no world of this user's: %.*s", (int)path.len,
+                  path.ptr);
+        s = status_failed;
+    }
+    lang_free(a, &lang_record_desc, r);
+    return s;
+}
+
 // The world the caller is in, or the PC's world for a caller in none (find.go's ownerWorld):
-// *w (lang_world_free) and its name appended to name.
-STATUS static enum status owner_world(struct lang_world **w, struct buf *name, struct error *err) {
+// *w and its name appended to name. In the world's own process, which is no world's caller, it is
+// the World the app was handed on its run thread (lang_world_current), and *borrowed says so: it is
+// never closed or freed here (ORD-1004). Otherwise *w is the caller's (lang_world_free).
+STATUS static enum status owner_world(struct lang_world **w, bool *borrowed, struct buf *name, struct error *err) {
+    struct lang_world *app = lang_world_current();
+    *borrowed = app != nullptr;
+    if (app != nullptr) {
+        if (world_name_of(app, name, err) != status_ok) {
+            return status_failed;
+        }
+        *w = app;
+        return status_ok;
+    }
     struct platform_caller_facts f;
     struct lang_caller_facts facts = caller_facts(&f);
     struct lang_mine mine = {0};
@@ -86,6 +127,36 @@ struct watch {
     struct platform_queue *told;
 };
 
+// Ends the hearing: the World's close ends it, or, on a borrowed World, its own.
+static void end_hearing(struct lang_world *world, bool borrowed, struct lang_subscription *sub) {
+    if (borrowed) {
+        lang_subscription_close(sub);
+    } else {
+        lang_world_close(world);
+    }
+}
+
+// Ends the waits on a World that isn't the caller's to close (the app's own, in the world's
+// process): the hearing closes alone, and a role wait still unanswered is answered by the copy's
+// end. The owner tells it is ready before it signals, so after its signal nothing is left waiting;
+// a copy that hasn't listened in time is ended (RoleStop), as the World's close ends it out of
+// process. Only when the world won't end it (a copy that is a process of its own) is the World
+// closed, the one way left to end the wait.
+static void end_waits_borrowed(struct watch *w, bool role_waiting) {
+    lang_subscription_close(w->sub);
+    if (!role_waiting) {
+        return;
+    }
+    struct lang_role_state *state = nullptr;
+    struct lang_world_error werr;
+    if (lang_world_role_stop(w->world, &(struct lang_role_stop){.instance = w->instance}, &state, &werr) ==
+        status_ok) {
+        lang_free(alloc_heap(), &lang_role_state_desc, state);
+    } else {
+        lang_world_close(w->world);
+    }
+}
+
 // Tells of the owner's signal, or of the world ending first.
 static void watch_signals(void *arg) {
     struct watch *w = arg;
@@ -121,7 +192,8 @@ static void put_trimmed(struct buf *out, str s) {
     buf_put(out, sproto_trim(s));
 }
 
-STATUS static enum status await_in(struct lang_world *world, str name, uint64_t within_ms, struct error *err) {
+STATUS static enum status await_in(struct lang_world *world, bool borrowed, str name, uint64_t within_ms,
+                                   struct error *err) {
     struct allocator *heap = alloc_heap();
     struct watch w = {.world = world};
     int32_t kinds[] = {lang_event_channel_signalled};
@@ -143,13 +215,13 @@ STATUS static enum status await_in(struct lang_world *world, str name, uint64_t 
     buf_drop(&path);
     if (listening) {
         platform_stream_close(&probe);
-        lang_world_close(world);
+        end_hearing(world, borrowed, w.sub);
         lang_subscription_free(w.sub);
         return status_ok;
     }
     struct lang_role_instance *started = nullptr;
     if (start_owner_in(world, &started, err) != status_ok) {
-        lang_world_close(world);
+        end_hearing(world, borrowed, w.sub);
         lang_subscription_free(w.sub);
         return status_failed;
     }
@@ -164,6 +236,8 @@ STATUS static enum status await_in(struct lang_world *world, str name, uint64_t 
     }
     uint64_t until = within_ms == 0 ? 0 : platform_timer_ms() + within_ms;
     bool decided = s != status_ok;
+    bool role_answered = false; // the copy's state came, so its wait has returned
+    bool signalled = false;     // the owner's signal came, after its readiness
     while (!decided) {
         struct told t = {0};
         bool got;
@@ -186,6 +260,7 @@ STATUS static enum status await_in(struct lang_world *world, str name, uint64_t 
         }
         switch (t.kind) {
         case TOLD_LISTENING:
+            signalled = true;
             decided = true;
             break;
         case TOLD_WORLD_ENDED:
@@ -198,6 +273,7 @@ STATUS static enum status await_in(struct lang_world *world, str name, uint64_t 
             // listened before it could, which it then answers; otherwise its exit and the last of
             // its output say why.
             const struct lang_role_state *r = t.state;
+            role_answered = true;
             if (r->ready || (r->ended && r->exit == 0)) {
                 decided = true;
             } else if (r->ended) {
@@ -215,8 +291,13 @@ STATUS static enum status await_in(struct lang_world *world, str name, uint64_t 
         }
         }
     }
-    // Closing the connection ends the subscription and the role's wait with it.
-    lang_world_close(world);
+    // Closing the connection ends the subscription and the role's wait with it; a borrowed World
+    // is left open, and each wait is ended on its own.
+    if (borrowed) {
+        end_waits_borrowed(&w, role != nullptr && !role_answered && !signalled);
+    } else {
+        lang_world_close(world);
+    }
     if (signals != nullptr) {
         platform_thread_join(signals);
     }
@@ -242,8 +323,9 @@ STATUS enum status sproto_await_owner(uint64_t within_ms, struct error *err) {
     buf_init(&name, alloc_heap());
     sproto_socket_path(&path);
     struct lang_world *w = nullptr;
+    bool borrowed = false;
     struct error e;
-    enum status s = owner_world(&w, &name, &e);
+    enum status s = owner_world(&w, &borrowed, &name, &e);
     if (s != status_ok) {
         str why = error_text(&e);
         error_set(err,
@@ -251,8 +333,10 @@ STATUS enum status sproto_await_owner(uint64_t within_ms, struct error *err) {
                   "%.*s",
                   (int)path.len, path.ptr, (int)why.len, why.ptr);
     } else {
-        s = await_in(w, buf_str(&name), within_ms, err);
-        lang_world_free(w);
+        s = await_in(w, borrowed, buf_str(&name), within_ms, err);
+        if (!borrowed) {
+            lang_world_free(w);
+        }
     }
     buf_drop(&name);
     buf_drop(&path);
@@ -271,10 +355,11 @@ STATUS enum status sproto_await_through_host(uint64_t within_ms, struct error *e
 
 STATUS enum status sproto_start(struct error *err) {
     struct lang_world *w = nullptr;
+    bool borrowed = false;
     struct buf name;
     buf_init(&name, alloc_heap());
     struct error e;
-    enum status s = owner_world(&w, &name, &e);
+    enum status s = owner_world(&w, &borrowed, &name, &e);
     buf_drop(&name);
     if (s != status_ok) {
         str why = error_text(&e);
@@ -286,7 +371,9 @@ STATUS enum status sproto_start(struct error *err) {
     if (s == status_ok) {
         lang_free(alloc_heap(), &lang_role_instance_desc, started);
     }
-    lang_world_free(w);
+    if (!borrowed) {
+        lang_world_free(w);
+    }
     return s;
 }
 
