@@ -380,6 +380,18 @@ void sproto_pc_result_text(const struct sproto_pc_result *r, str tool, struct bu
     X(i64, took, "took", .flags = DECL_OMIT_EMPTY)
 DECL_RECORD(sproto_step_done, SPROTO_STEP_DONE);
 
+// A refresh strip-owner asked of Argo CD on the home cluster for an app still before the change
+// (ORD-1091): the app, when Argo CD had last compared it as it was asked ("" when the answer
+// didn't say), and, once the refresh came and went with the app still before the change, Argo
+// CD's events about it then, kept so what the session hears stays the same. One is asked an app,
+// never again.
+#define SPROTO_REFRESH(X)                                                                                          \
+    X(string, app, "app")                                                                                          \
+    X(string, before, "before", .flags = DECL_OMIT_EMPTY)                                                          \
+    X(bool, failed, "failed", .flags = DECL_OMIT_EMPTY)                                                            \
+    X(string, events, "events", .flags = DECL_OMIT_EMPTY)
+DECL_RECORD(sproto_refresh, SPROTO_REFRESH);
+
 // One repo the change has to reach: the PR's own, or one that takes it up (deliver.go). Their
 // JSON names are kept from records written before them.
 #define SPROTO_TARGET(X)                                                                                           \
@@ -407,6 +419,7 @@ DECL_RECORD(sproto_step_done, SPROTO_STEP_DONE);
     X(bool, deployed, "deployed", .flags = DECL_OMIT_EMPTY)                                                        \
     X(list(string), apps, "apps", .flags = DECL_OMIT_EMPTY)                                                        \
     X(string, cluster, "cluster", .flags = DECL_OMIT_EMPTY)                                                        \
+    X(list(record(sproto_refresh)), refreshes, "refreshes", .flags = DECL_OMIT_EMPTY)                              \
     X(string, applier, "applier", .flags = DECL_OMIT_EMPTY)                                                        \
     X(bool, applied, "onNAS", .flags = DECL_OMIT_EMPTY)                                                            \
     X(string, applied_commit, "nasCommit", .flags = DECL_OMIT_EMPTY)                                               \
