@@ -431,7 +431,7 @@ DECL_RECORD(sproto_refresh, SPROTO_REFRESH);
     X(i64, late, "late", .flags = DECL_OMIT_EMPTY)                                                                 \
     X(bool, done, "done", .flags = DECL_OMIT_EMPTY)
 // The fields' order is the JSON's, which decl writes in declared order, so the padding stays.
-DECL_RECORD(sproto_target, SPROTO_TARGET); // NOLINT(clang-analyzer-optin.performance.Padding)
+DECL_RECORD(sproto_target, SPROTO_TARGET);
 
 // A merged PR's way to delivered. applied: a GitHub merge's Terraform apply passed. ticket: the
 // work package the PR's description links. quiet: delivered without waking its session.
