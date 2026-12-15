@@ -1,6 +1,6 @@
-// await.go, carried over: a caller that finds no owner listening waits to be told it is, and then
-// dials once: our own pieces never poll each other (kb ordos-no-polling-between-our-pieces).
-// strip-owner serve signals SPROTO_OWNER_CHANNEL in its world once it listens, and tells the world
+// await.go, carried over: a caller that finds no owner serving waits to be told one is, and then
+// calls once: our own pieces never poll each other (kb ordos-no-polling-between-our-pieces).
+// strip-owner serve signals SPROTO_OWNER_CHANNEL in its world once it serves, and tells the world
 // it is ready (RoleReady), which answers a RoleWait on the copy a caller started. The world is
 // found as find.go found it.
 #include "internal.h"
@@ -91,7 +91,7 @@ STATUS static enum status owner_world(struct lang_world **w, bool *borrowed, str
     return s;
 }
 
-// Has w start the owner, strip-owner serve, as a role of its own, ready once it says it listens.
+// Has w start the owner, strip-owner serve, as a role of its own, ready once it says it serves.
 STATUS static enum status start_owner_in(struct lang_world *w, struct lang_role_instance **started, struct error *err) {
     struct allocator *heap = alloc_heap();
     struct lang_program program = {0};
@@ -110,7 +110,7 @@ STATUS static enum status start_owner_in(struct lang_world *w, struct lang_role_
 
 // What the waits told.
 enum told_kind {
-    TOLD_LISTENING,
+    TOLD_SERVES,
     TOLD_WORLD_ENDED,
     TOLD_STATE,
 };
@@ -139,7 +139,7 @@ static void end_hearing(struct lang_world *world, bool borrowed, struct lang_sub
 // Ends the waits on a World that isn't the caller's to close (the app's own, in the world's
 // process): the hearing closes alone, and a role wait still unanswered is answered by the copy's
 // end. The owner tells it is ready before it signals, so after its signal nothing is left waiting;
-// a copy that hasn't listened in time is ended (RoleStop), as the World's close ends it out of
+// a copy that doesn't serve in time is ended (RoleStop), as the World's close ends it out of
 // process. Only when the world won't end it (a copy that is a process of its own) is the World
 // closed, the one way left to end the wait.
 static void end_waits_borrowed(struct watch *w, bool role_waiting) {
@@ -167,7 +167,7 @@ static void watch_signals(void *arg) {
         bool owner = s != nullptr && sproto_is(s->channel, SPROTO_OWNER_CHANNEL);
         lang_free(alloc_heap(), &lang_event_desc, e);
         if (owner) {
-            t.kind = TOLD_LISTENING;
+            t.kind = TOLD_SERVES;
             break;
         }
     }
@@ -204,17 +204,9 @@ STATUS static enum status await_in(struct lang_world *world, bool borrowed, str 
                   why.ptr);
         return status_failed;
     }
-    // An owner that started listening before the world took the subscription signalled already, so
-    // it is asked once now; one that hasn't will signal.
-    struct buf path;
-    buf_init(&path, heap);
-    sproto_socket_path(&path);
-    struct platform_stream probe;
-    struct error ignored;
-    bool listening = sproto_dial_socket(buf_str(&path), &probe, &ignored) == status_ok;
-    buf_drop(&path);
-    if (listening) {
-        platform_stream_close(&probe);
+    // An owner that came to serve before the world took the subscription signalled already, so this
+    // looks once now; one that hasn't will signal.
+    if (sproto_owner_serves()) {
         end_hearing(world, borrowed, w.sub);
         lang_subscription_free(w.sub);
         return status_ok;
@@ -252,14 +244,14 @@ STATUS static enum status await_in(struct lang_world *world, bool borrowed, str 
             struct buf d;
             buf_init(&d, heap);
             sproto_go_duration((int64_t)(within_ms * UINT64_C(1000000)), &d);
-            error_set(err, "strip-owner, started by the world %.*s, didn't start listening within %.*s", (int)name.len,
+            error_set(err, "strip-owner, started by the world %.*s, didn't start serving within %.*s", (int)name.len,
                       name.ptr, (int)d.len, d.ptr);
             buf_drop(&d);
             s = status_failed;
             break;
         }
         switch (t.kind) {
-        case TOLD_LISTENING:
+        case TOLD_SERVES:
             signalled = true;
             decided = true;
             break;
@@ -269,8 +261,8 @@ STATUS static enum status await_in(struct lang_world *world, bool borrowed, str 
             decided = true;
             break;
         case TOLD_STATE: {
-            // The copy started says it listens, or ended: with nothing wrong when another owner
-            // listened before it could, which it then answers; otherwise its exit and the last of
+            // The copy started says it serves, or ended: with nothing wrong when another owner
+            // served before it could; otherwise its exit and the last of
             // its output say why.
             const struct lang_role_state *r = t.state;
             role_answered = true;
@@ -317,11 +309,8 @@ STATUS static enum status await_in(struct lang_world *world, bool borrowed, str 
 }
 
 STATUS enum status sproto_await_owner(uint64_t within_ms, struct error *err) {
-    struct buf path;
     struct buf name;
-    buf_init(&path, alloc_heap());
     buf_init(&name, alloc_heap());
-    sproto_socket_path(&path);
     struct lang_world *w = nullptr;
     bool borrowed = false;
     struct error e;
@@ -329,9 +318,8 @@ STATUS enum status sproto_await_owner(uint64_t within_ms, struct error *err) {
     if (s != status_ok) {
         str why = error_text(&e);
         error_set(err,
-                  "strip-owner isn't answering at %.*s, and the world this runs in, which starts it, can't be reached: "
-                  "%.*s",
-                  (int)path.len, path.ptr, (int)why.len, why.ptr);
+                  "strip-owner isn't answering, and the world this runs in, which starts it, can't be reached: %.*s",
+                  (int)why.len, why.ptr);
     } else {
         s = await_in(w, borrowed, buf_str(&name), within_ms, err);
         if (!borrowed) {
@@ -339,7 +327,6 @@ STATUS enum status sproto_await_owner(uint64_t within_ms, struct error *err) {
         }
     }
     buf_drop(&name);
-    buf_drop(&path);
     return s;
 }
 

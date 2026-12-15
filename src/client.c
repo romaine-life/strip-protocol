@@ -1,58 +1,298 @@
-// The client: calls over strip-owner's socket, starting it where this process may; a call whose
-// connection drops, as when strip-owner restarts under it, waits for it to listen again
-// (awaiting.c) and asks again (AGT-88); holds last as long as their connection (AHT-69).
+// The client: calls on strip-owner, which serves in this process (ix.md 4.1). serve says what
+// answers (sproto_use_local); a call that finds no owner has the world start one and waits to be
+// told it is up (awaiting.c). Each call's method runs on a thread of the owner's own, in the
+// owner's heap, while its caller waits: so a caller whose time runs out leaves it to finish, and
+// its answer is copied into the caller's heap.
 #include "internal.h"
 
-// ---- what answers in this process, and the settings tests change
+// ---- what answers in this process
 
-static struct platform_mutex state_lock = PLATFORM_MUTEX_INIT;
-static const struct sproto_local *local_answers;
+// The owner serving here. It lasts until sproto_use_local takes it down, which waits for everything
+// inside it.
+struct here {
+    struct sproto_local local;
+    struct platform_app *app; // whose heap its methods allocate from
+    size_t inside;            // calls and placings using it now
+    bool ending;              // no new call finds it
+};
+
+// A hold, or a wait for a session's wake: put on whichever owner serves, and on the next when that
+// one goes, until its caller lets it go. All but the strings is here_lock's.
+struct kept {
+    struct kept *next;
+    struct here *on; // the owner it is on, and what takes it off
+    struct sproto_release release;
+    struct buf session;
+    struct buf label; // a hold's
+    struct buf text;  // a wake's, once answered
+    struct sproto_world_end *caller_end;
+    bool wake;
+    bool moving; // being put on or taken off an owner, under no lock
+    bool let_go;
+    bool answered;
+};
+
+static struct platform_mutex here_lock = PLATFORM_MUTEX_INIT;
+static struct platform_cond here_moved; // made by its first use (here_take)
+static bool here_ready;
+static struct here *here;
+static struct kept *kept_list;
 static struct sproto_settings settings;
-static bool settings_set;
+
+static void here_take(void) {
+    platform_mutex_lock(&here_lock);
+    if (!here_ready) {
+        platform_cond_init(&here_moved);
+        here_ready = true;
+    }
+}
+
+static void here_give(void) {
+    platform_mutex_unlock(&here_lock);
+}
+
+// The owner, kept from going until here_leave; nullptr when none serves. One that is ending still
+// answers its own app, whose threads finish what they had under way.
+static struct here *here_enter(void) {
+    here_take();
+    struct here *h = here;
+    if (h != nullptr && h->ending && (h->app == nullptr || h->app != platform_app_current())) {
+        h = nullptr;
+    }
+    if (h != nullptr) {
+        h->inside++;
+    }
+    here_give();
+    return h;
+}
+
+static void here_leave(struct here *h) {
+    here_take();
+    h->inside--;
+    platform_cond_broadcast(&here_moved);
+    here_give();
+}
+
+bool sproto_owner_serves(void) {
+    here_take();
+    bool serves = here != nullptr && !here->ending;
+    here_give();
+    return serves;
+}
+
+// ---- holds and wakes on the owner
+
+static bool kept_told(void *context, str text) {
+    struct kept *k = context;
+    here_take();
+    bool waits = !k->let_go && !k->answered;
+    if (waits) {
+        buf_put(&k->text, text);
+        k->answered = true;
+        platform_cond_broadcast(&here_moved);
+    }
+    here_give();
+    return waits;
+}
+
+static struct sproto_release kept_ask(const struct here *h, struct kept *k) {
+    struct platform_app *mine = platform_app_current();
+    platform_app_enter(h->app);
+    struct sproto_release r = {0};
+    if (k->wake && h->local.wake != nullptr) {
+        r = h->local.wake(h->local.context, buf_str(&k->session),
+                          &(struct sproto_wake_to){.told = kept_told, .context = k});
+    } else if (!k->wake && h->local.hold != nullptr) {
+        struct sproto_hold_request q = {.session = k->session, .label = k->label};
+        r = h->local.hold(h->local.context, &q);
+    }
+    platform_app_enter(mine);
+    return r;
+}
+
+static void kept_release(const struct here *h, struct sproto_release r) {
+    struct platform_app *mine = platform_app_current();
+    platform_app_enter(h->app);
+    sproto_release_call(&r);
+    platform_app_enter(mine);
+}
+
+static bool kept_unplaced(const struct kept *k) {
+    return k->on == nullptr && !k->moving && !k->let_go && !k->answered;
+}
+
+// Puts k on h, which the caller is inside. Under here_lock, let go while h is asked.
+static void kept_place(struct here *h, struct kept *k) {
+    if (h->ending || !kept_unplaced(k)) {
+        return;
+    }
+    k->moving = true;
+    here_give();
+    struct sproto_release r = kept_ask(h, k);
+    here_take();
+    if (k->let_go || h->ending) {
+        here_give();
+        kept_release(h, r);
+        here_take();
+    } else {
+        k->on = h;
+        k->release = r;
+    }
+    k->moving = false;
+    platform_cond_broadcast(&here_moved);
+}
+
+// Lets k go: off the owner it is on, and on no other. Once it returns nothing uses k but its caller.
+static void kept_take_off(struct kept *k) {
+    here_take();
+    k->let_go = true;
+    for (struct kept **at = &kept_list; *at != nullptr; at = &(*at)->next) {
+        if (*at == k) {
+            *at = k->next;
+            break;
+        }
+    }
+    while (k->moving) {
+        platform_cond_wait(&here_moved, &here_lock);
+    }
+    struct here *h = k->on;
+    if (h != nullptr) {
+        k->on = nullptr;
+        h->inside++;
+    }
+    platform_cond_broadcast(&here_moved);
+    here_give();
+    if (h != nullptr) {
+        kept_release(h, k->release);
+        here_leave(h);
+    }
+}
+
+// Its caller's World ended: nobody is left to let it go.
+static void kept_caller_ended(void *context) {
+    kept_take_off(context);
+}
+
+static struct kept *kept_new(bool wake, str session, str label) {
+    struct allocator *heap = alloc_heap();
+    struct kept *k = ALLOC_ZEROED(heap, struct kept, 1);
+    k->wake = wake;
+    buf_init(&k->session, heap);
+    buf_init(&k->label, heap);
+    buf_init(&k->text, heap);
+    buf_put(&k->session, session);
+    buf_put(&k->label, label);
+    here_take();
+    k->next = kept_list;
+    kept_list = k;
+    here_give();
+    k->caller_end = sproto_world_end_start(kept_caller_ended, k);
+    return k;
+}
+
+static void kept_free(struct kept *k) {
+    sproto_world_end_stop(k->caller_end);
+    kept_take_off(k);
+    buf_drop(&k->text);
+    buf_drop(&k->label);
+    buf_drop(&k->session);
+    ALLOC_DROP(alloc_heap(), k, 1);
+}
+
+// ---- the owner coming and going
+
+void sproto_local_end(void) {
+    here_take();
+    struct here *h = here;
+    if (h == nullptr || h->ending) {
+        here_give();
+        return;
+    }
+    h->ending = true;
+    h->inside++;
+    here_give();
+    if (h->local.end != nullptr) {
+        h->local.end(h->local.context);
+    }
+    here_leave(h);
+}
+
+// Takes the owner down: the holds and wakes off it, everything inside it finished.
+static void here_down(void) {
+    sproto_local_end();
+    here_take();
+    struct here *h = here;
+    while (h != nullptr) {
+        struct kept *k = kept_list;
+        while (k != nullptr && k->on != h) {
+            k = k->next;
+        }
+        if (k != nullptr) {
+            struct sproto_release r = k->release;
+            k->on = nullptr;
+            k->moving = true;
+            here_give();
+            kept_release(h, r);
+            here_take();
+            k->moving = false;
+            platform_cond_broadcast(&here_moved);
+        } else if (h->inside > 0) {
+            platform_cond_wait(&here_moved, &here_lock);
+        } else {
+            here = nullptr;
+            ALLOC_DROP(alloc_heap(), h, 1);
+            h = nullptr;
+        }
+    }
+    here_give();
+}
 
 void sproto_use_local(const struct sproto_local *local) {
-    platform_mutex_lock(&state_lock);
-    local_answers = local;
-    platform_mutex_unlock(&state_lock);
-}
-
-static const struct sproto_local *local_now(void) {
-    platform_mutex_lock(&state_lock);
-    const struct sproto_local *l = local_answers;
-    platform_mutex_unlock(&state_lock);
-    return l;
-}
-
-// The settings with each one left out its default.
-static struct sproto_settings settings_now(void) {
-    platform_mutex_lock(&state_lock);
-    struct sproto_settings s = settings_set ? settings : (struct sproto_settings){0};
-    platform_mutex_unlock(&state_lock);
-    if (s.await_owner == nullptr) {
-        s.await_owner = sproto_await_owner;
+    here_down();
+    if (local == nullptr) {
+        return;
     }
-    if (s.restart_within_ms == 0) {
-        s.restart_within_ms = 120000;
+    struct here *h = ALLOC(alloc_heap(), struct here, 1);
+    *h = (struct here){.local = *local, .app = platform_app_current(), .inside = 1};
+    here_take();
+    here = h;
+    for (struct kept *k = kept_list; k != nullptr && !h->ending;) {
+        if (kept_unplaced(k)) {
+            kept_place(h, k);
+            k = kept_list; // the list may have changed meanwhile
+        } else {
+            k = k->next;
+        }
     }
-    return s;
+    here_give();
+    here_leave(h);
 }
 
 void sproto_set_settings(const struct sproto_settings *s) {
-    platform_mutex_lock(&state_lock);
-    settings_set = s != nullptr;
+    here_take();
     settings = s != nullptr ? *s : (struct sproto_settings){0};
-    platform_mutex_unlock(&state_lock);
+    here_give();
 }
 
-uint64_t sproto_restart_within_ms(void) {
-    return settings_now().restart_within_ms;
-}
-
-void sproto_set_restart_within_ms(uint64_t ms) {
-    platform_mutex_lock(&state_lock);
-    settings.restart_within_ms = ms;
-    settings_set = true;
-    platform_mutex_unlock(&state_lock);
+// The owner, entered. When none serves, waits for one to, up to within_ms (0: as long as it takes):
+// the world starts it, and says when it is up.
+STATUS static enum status reach(uint64_t within_ms, struct here **out, struct error *err) {
+    *out = here_enter();
+    if (*out != nullptr) {
+        return status_ok;
+    }
+    here_take();
+    enum status (*await_owner)(uint64_t within_ms, struct error *err) = settings.await_owner;
+    here_give();
+    if ((await_owner != nullptr ? await_owner : sproto_await_owner)(within_ms, err) != status_ok) {
+        return status_failed;
+    }
+    *out = here_enter();
+    if (*out == nullptr) {
+        error_set(err, "strip-owner isn't answering: it said it serves, yet isn't in this process");
+        return status_failed;
+    }
+    return status_ok;
 }
 
 // ---- Go's Duration.String
@@ -136,84 +376,122 @@ void sproto_go_duration(int64_t nanoseconds, struct buf *out) {
     }
 }
 
-static void say_duration_ms(uint64_t ms, struct buf *out) {
-    sproto_go_duration((int64_t)(ms * UINT64_C(1000000)), out);
-}
+// ---- one call
 
-// ---- one connection and its exchange
-
-// A connection to strip-owner, with the deadline its exchange runs to (0 for none).
-struct conn {
-    struct platform_stream stream;
-    uint64_t deadline;
+// A call under way, its caller's and its thread's until both let it go: a caller whose time runs
+// out leaves the thread to finish.
+struct asked {
+    struct platform_mutex lock;
+    struct platform_cond done;
+    int refs;
+    bool ended;
+    enum status status;
+    struct here *h;
+    struct buf method;
+    struct buf params;
+    struct buf result; // from the owner's heap
+    struct error err;
 };
 
-STATUS enum status sproto_dial_socket(str path, struct platform_stream *out, struct error *err) {
-    struct error os;
-    if (platform_unix_connect(path, out, &os) != status_ok) {
-        str why = error_text(&os);
-        error_set(err, "dial unix %.*s: connect: %.*s", (int)path.len, path.ptr, (int)why.len, why.ptr);
-        return status_failed;
-    }
-    return status_ok;
-}
-
-// The milliseconds left before the deadline: 0 for none; false once it has passed.
-static bool remaining(const struct conn *c, uint64_t *ms) {
-    *ms = 0;
-    if (c->deadline == 0) {
-        return true;
-    }
-    uint64_t now = platform_timer_ms();
-    if (now >= c->deadline) {
-        return false;
-    }
-    *ms = c->deadline - now;
-    return true;
-}
-
-// How an exchange failed: its words, and whether the connection ended under it.
-struct failure {
-    struct error text;
-    bool dropped;
-};
-
-// The wording of a failed read or write on the socket, as Go's net.OpError has it.
-static void op_text(struct failure *f, const char *op, str path, enum platform_stream_failure why, const struct error *os) {
-    f->dropped = why == platform_stream_dropped;
-    if (why == platform_stream_timed_out) {
-        error_set(&f->text, "%s unix ->%.*s: i/o timeout", op, (int)path.len, path.ptr);
+static void asked_unref(struct asked *q) {
+    platform_mutex_lock(&q->lock);
+    bool last = --q->refs == 0;
+    platform_mutex_unlock(&q->lock);
+    if (!last) {
         return;
     }
-#ifdef _WIN32
-    const char *call = op[0] == 'r' ? "wsarecv" : "wsasend";
-#else
-    const char *call = op;
-#endif
-    str words = error_text(os);
-    error_set(&f->text, "%s unix ->%.*s: %s: %.*s", op, (int)path.len, path.ptr, call, (int)words.len, words.ptr);
+    if (q->result.a != nullptr) {
+        buf_drop(&q->result);
+    }
+    buf_drop(&q->params);
+    buf_drop(&q->method);
+    platform_cond_finish(&q->done);
+    platform_mutex_finish(&q->lock);
+    ALLOC_DROP(alloc_heap(), q, 1);
 }
 
-// The request's line: its method and its params where they are JSON (none otherwise), as Go's
-// Encoder writes it.
-static void request_line(str method, str params, struct buf *out) {
-    struct sproto_request r = {0};
-    if (params.len > 0) {
-        struct buf text;
-        struct error ignored;
-        buf_init(&text, alloc_heap());
-        buf_put(&text, STR("{\"params\":"));
-        buf_put(&text, params);
-        buf_put_byte(&text, '}');
-        if (decl_json_read(&sproto_request_decl, buf_str(&text), &r, alloc_heap(), &ignored) != status_ok) {
-            r = (struct sproto_request){0};
+static void asked_run(void *arg) {
+    struct asked *q = arg;
+    struct here *h = q->h;
+    platform_app_enter(h->app);
+    struct buf result;
+    struct error err = {0};
+    buf_init(&result, alloc_heap());
+    enum status s = h->local.dispatch(h->local.context, buf_str(&q->method), buf_str(&q->params), &result, &err);
+    platform_mutex_lock(&q->lock);
+    q->result = result;
+    q->err = err;
+    q->status = s;
+    q->ended = true;
+    platform_cond_signal(&q->done);
+    platform_mutex_unlock(&q->lock);
+    asked_unref(q);
+    here_leave(h);
+}
+
+// Waits for q's answer, at most timeout_ms when it isn't 0; false when the time ran out.
+static bool asked_wait(struct asked *q, uint64_t timeout_ms) {
+    uint64_t until = platform_timer_ms() + timeout_ms;
+    platform_mutex_lock(&q->lock);
+    while (!q->ended) {
+        uint64_t now = platform_timer_ms();
+        if (timeout_ms == 0) {
+            platform_cond_wait(&q->done, &q->lock);
+        } else if (now >= until) {
+            break;
+        } else {
+            (void)platform_cond_wait_ms(&q->done, &q->lock, until - now);
         }
-        buf_drop(&text);
     }
-    sproto_set(&r.method, alloc_heap(), method);
-    decl_json_write(&sproto_request_decl, &r, decl_json_compact, out);
-    buf_put_byte(out, '\n');
-    decl_drop(&sproto_request_decl, &r);
+    bool ended = q->ended;
+    platform_mutex_unlock(&q->lock);
+    return ended;
+}
+
+STATUS enum status sproto_call_json(uint64_t timeout_ms, str method, str params, struct buf *result,
+                                    bool *has_result, struct error *err) {
+    *has_result = false;
+    struct here *h = nullptr;
+    if (reach(timeout_ms, &h, err) != status_ok) {
+        return status_failed;
+    }
+    struct allocator *heap = alloc_heap();
+    struct asked *q = ALLOC_ZEROED(heap, struct asked, 1);
+    platform_mutex_init(&q->lock);
+    platform_cond_init(&q->done);
+    q->refs = 2;
+    q->h = h;
+    buf_init(&q->method, heap);
+    buf_init(&q->params, heap);
+    buf_put(&q->method, method);
+    buf_put(&q->params, params);
+    struct platform_thread *t;
+    struct error why;
+    enum status s = status_failed;
+    if (platform_thread_start(asked_run, q, 0, "strip-owner answer", &t, &why) != status_ok) {
+        str e = error_text(&why);
+        error_set(err, "strip-owner didn't answer %.*s: %.*s", (int)method.len, method.ptr, (int)e.len, e.ptr);
+        asked_unref(q);
+        here_leave(h);
+    } else {
+        platform_thread_detach(t);
+        if (!asked_wait(q, timeout_ms)) {
+            struct buf d;
+            buf_init(&d, heap);
+            sproto_go_duration((int64_t)(timeout_ms * UINT64_C(1000000)), &d);
+            error_set(err, "strip-owner didn't answer %.*s within %.*s", (int)method.len, method.ptr, (int)d.len,
+                      d.ptr);
+            buf_drop(&d);
+        } else if (q->status != status_ok) {
+            *err = q->err;
+        } else {
+            buf_put(result, buf_str(&q->result));
+            *has_result = true;
+            s = status_ok;
+        }
+    }
+    asked_unref(q);
+    return s;
 }
 
 static bool blank(str s) {
@@ -223,298 +501,6 @@ static bool blank(str s) {
         }
     }
     return true;
-}
-
-// Reads the first JSON value strip-owner answers with into r. A value that doesn't read is waited
-// on until a line of it has come, as an answer is one line.
-static bool read_answer(struct conn *c, str path, struct sproto_response *r, struct failure *f) {
-    struct allocator *heap = alloc_heap();
-    struct buf got;
-    buf_init(&got, heap);
-    enum { CHUNK = 64 << 10 };
-    char *chunk = ALLOC(heap, char, CHUNK);
-    bool ok = false;
-    for (;;) {
-        str text = buf_str(&got);
-        if (!blank(text)) {
-            size_t used = 0;
-            bool found = false;
-            *r = (struct sproto_response){0};
-            if (decl_json_read_next(&sproto_response_decl, text, r, &used, &found, heap, &f->text) == status_ok &&
-                found) {
-                ok = true;
-                break;
-            }
-            if (str_find(text, STR("\n")) < text.len) {
-                f->dropped = false;
-                break;
-            }
-        }
-        uint64_t ms;
-        size_t n = 0;
-        enum platform_stream_failure why = platform_stream_other;
-        struct error os;
-        if (!remaining(c, &ms)) {
-            op_text(f, "read", path, platform_stream_timed_out, nullptr);
-            break;
-        }
-        if (platform_stream_read_within(c->stream, chunk, CHUNK, ms, &n, &why, &os) != status_ok) {
-            op_text(f, "read", path, why, &os);
-            break;
-        }
-        if (n == 0) {
-            error_set(&f->text, "%s", blank(text) ? "EOF" : "unexpected EOF");
-            f->dropped = true;
-            break;
-        }
-        buf_put(&got, (str){chunk, n});
-    }
-    ALLOC_DROP(heap, chunk, CHUNK);
-    buf_drop(&got);
-    return ok;
-}
-
-// Sends one request on c and reads its answer into r, within timeout_ms when it isn't 0. *sent
-// says whether strip-owner can have read the whole request, and so acted on it.
-static bool exchange(struct conn *c, uint64_t timeout_ms, str method, str params, struct sproto_response *r,
-                     bool *sent, struct failure *f) {
-    if (timeout_ms != 0) {
-        c->deadline = platform_timer_ms() + timeout_ms;
-    }
-    struct buf path;
-    struct buf line;
-    buf_init(&path, alloc_heap());
-    buf_init(&line, alloc_heap());
-    sproto_socket_path(&path);
-    request_line(method, params, &line);
-    uint64_t ms;
-    size_t n = 0;
-    enum platform_stream_failure why = platform_stream_other;
-    struct error os;
-    bool ok = false;
-    if (!remaining(c, &ms)) {
-        op_text(f, "write", buf_str(&path), platform_stream_timed_out, nullptr);
-        *sent = false;
-    } else if (platform_stream_write_within(c->stream, buf_str(&line), ms, &n, &why, &os) != status_ok) {
-        // Without its closing brace strip-owner can't have decoded the request.
-        op_text(f, "write", buf_str(&path), why, &os);
-        *sent = n + 1 >= line.len;
-    } else {
-        *sent = true;
-        ok = read_answer(c, buf_str(&path), r, f);
-    }
-    buf_drop(&line);
-    buf_drop(&path);
-    return ok;
-}
-
-// ---- reaching the owner
-
-// Reaches the owner. When none answers it waits for one to listen, up to within_ms (0: as long as
-// it takes), then dials once. The world starts one (await_owner).
-STATUS static enum status reach(uint64_t within_ms, struct platform_stream *out, struct error *err) {
-    struct buf path;
-    buf_init(&path, alloc_heap());
-    sproto_socket_path(&path);
-    str p = buf_str(&path);
-    struct error ignored;
-    enum status s = status_ok;
-    if (sproto_dial_socket(p, out, &ignored) == status_ok) {
-        buf_drop(&path);
-        return status_ok;
-    }
-    struct sproto_settings now = settings_now();
-    if (now.await_owner(within_ms, err) != status_ok) {
-        s = status_failed;
-    }
-    if (s == status_ok) {
-        struct error e;
-        if (sproto_dial_socket(p, out, &e) != status_ok) {
-            str why = error_text(&e);
-            error_set(err, "strip-owner said it listens, yet isn't answering at %.*s: %.*s", (int)p.len, p.ptr,
-                      (int)why.len, why.ptr);
-            s = status_failed;
-        }
-    }
-    buf_drop(&path);
-    return s;
-}
-
-// Every method strip-owner takes a second time as it took the first (redial.go).
-static bool repeatable(str method) {
-    static const char *const methods[] = {"mark",         "wait",    "wake",          "landing", "conversation",
-                                          "pr",           "ci",      "account-reading", "note",  "land",
-                                          "own",          "remote-wait", "continue",  "account", "changed",
-                                          "check-hold",   "hold"};
-    for (size_t i = 0; i < sizeof methods / sizeof methods[0]; i++) {
-        if (sproto_is(method, methods[i])) {
-            return true;
-        }
-    }
-    return false;
-}
-
-// The mark request for a wait's repo: its params, the repo's JSON string.
-static void wait_as_mark(str params, struct buf *out) {
-    struct sproto_wait_request w = {0};
-    struct error ignored;
-    if (decl_json_read(&sproto_wait_request_decl, params, &w, alloc_heap(), &ignored) != status_ok) {
-        w = (struct sproto_wait_request){0};
-    }
-    sproto_json_string(buf_str(&w.repo), out);
-    decl_drop(&sproto_wait_request_decl, &w);
-}
-
-// A mark's answer as a wait's: the repo's seq, as r's result.
-STATUS static enum status mark_as_wait(struct sproto_response *r, struct error *err) {
-    struct sproto_mark m = {0};
-    str result = r->result.some ? buf_str(&r->result.value) : STR("");
-    if (decl_json_read(&sproto_mark_decl, result, &m, alloc_heap(), err) != status_ok) {
-        return status_failed;
-    }
-    if (!r->result.some) {
-        buf_init(&r->result.value, alloc_heap());
-        r->result.some = true;
-    }
-    buf_clear(&r->result.value);
-    buf_format(&r->result.value, "%llu", (unsigned long long)m.seq);
-    decl_drop(&sproto_mark_decl, &m);
-    return status_ok;
-}
-
-// Asks strip-owner method over its socket and returns its answer (r, the caller's to drop) with
-// the connection still open (out), for a hold. When no owner answers it waits for one within
-// timeout_ms; after_drop is a caller whose connection has already dropped, which waits within
-// restart_within instead. A call with no timeout, a wake's wait, waits as long as it takes, after
-// a drop too: it lasts until there is something to tell.
-STATUS enum status sproto_dial(uint64_t timeout_ms, str method, str params, bool after_drop,
-                               struct sproto_response *r, struct platform_stream *out, struct error *err) {
-    struct allocator *heap = alloc_heap();
-    uint64_t until = platform_timer_ms();
-    struct buf drop;
-    struct buf ask;
-    struct buf ask_params;
-    buf_init(&drop, heap);
-    buf_init(&ask, heap);
-    buf_init(&ask_params, heap);
-    bool dropped = false;
-    if (after_drop) {
-        until = platform_timer_ms() + sproto_restart_within_ms();
-        buf_put(&drop, STR("its connection had dropped"));
-        dropped = true;
-    }
-    buf_put(&ask, method);
-    buf_put(&ask_params, params);
-    enum status s = status_failed;
-    for (;;) {
-        struct conn c = {0};
-        struct error e;
-        enum status reached;
-        if (!dropped || timeout_ms == 0) {
-            reached = reach(timeout_ms, &c.stream, &e);
-        } else {
-            uint64_t now = platform_timer_ms();
-            if (until > now) {
-                reached = reach(until - now, &c.stream, &e);
-            } else {
-                error_set(&e, "the time allowed passed");
-                reached = status_failed;
-            }
-        }
-        if (reached != status_ok) {
-            if (dropped) {
-                struct buf within;
-                buf_init(&within, heap);
-                say_duration_ms(sproto_restart_within_ms(), &within);
-                str why = error_text(&e);
-                error_set(err,
-                          "strip-owner's connection dropped during %.*s (%.*s), and it didn't answer again within "
-                          "%.*s, as it does after a restart: %.*s",
-                          (int)method.len, method.ptr, (int)drop.len, drop.ptr, (int)within.len, within.ptr,
-                          (int)why.len, why.ptr);
-                buf_drop(&within);
-            } else {
-                *err = e;
-            }
-            break;
-        }
-        bool sent = false;
-        struct failure f = {0};
-        if (exchange(&c, timeout_ms, buf_str(&ask), buf_str(&ask_params), r, &sent, &f)) {
-            if (r->error.len > 0) {
-                platform_stream_close(&c.stream);
-                error_set(err, "%.*s", (int)r->error.len, r->error.ptr);
-                decl_drop(&sproto_response_decl, r);
-                break;
-            }
-            if (!str_eq(buf_str(&ask), method) && mark_as_wait(r, err) != status_ok) {
-                platform_stream_close(&c.stream);
-                decl_drop(&sproto_response_decl, r);
-                break;
-            }
-            *out = c.stream;
-            s = status_ok;
-            break;
-        }
-        platform_stream_close(&c.stream);
-        str text = error_text(&f.text);
-        if (!f.dropped) {
-            error_set(err, "strip-owner didn't answer %.*s: %.*s", (int)method.len, method.ptr, (int)text.len,
-                      text.ptr);
-            break;
-        }
-        if (sent && !repeatable(method)) {
-            error_set(err,
-                      "strip-owner's connection dropped after it was asked %.*s (%.*s), as when it restarts, so "
-                      "whether it did it is unknown; %.*s isn't asked twice, since a second could do it again or be "
-                      "refused: look at what it was for before running it again",
-                      (int)method.len, method.ptr, (int)text.len, text.ptr, (int)method.len, method.ptr);
-            break;
-        }
-        if (!dropped) {
-            until = platform_timer_ms() + sproto_restart_within_ms();
-        }
-        dropped = true;
-        buf_clear(&drop);
-        buf_put(&drop, text);
-        if (sent && sproto_is(method, "wait")) {
-            buf_clear(&ask);
-            buf_put(&ask, STR("mark"));
-            buf_clear(&ask_params);
-            wait_as_mark(params, &ask_params);
-        }
-    }
-    buf_drop(&ask_params);
-    buf_drop(&ask);
-    buf_drop(&drop);
-    return s;
-}
-
-// ---- the calls
-
-STATUS enum status sproto_call_json(uint64_t timeout_ms, str method, str params, struct buf *result,
-                                    bool *has_result, struct error *err) {
-    *has_result = false;
-    const struct sproto_local *l = local_now();
-    if (l != nullptr) {
-        if (l->dispatch(l->context, method, params, result, err) != status_ok) {
-            return status_failed;
-        }
-        *has_result = true;
-        return status_ok;
-    }
-    struct sproto_response r = {0};
-    struct platform_stream stream;
-    if (sproto_dial(timeout_ms, method, params, false, &r, &stream, err) != status_ok) {
-        return status_failed;
-    }
-    platform_stream_close(&stream);
-    if (r.result.some) {
-        buf_put(result, buf_str(&r.result.value));
-        *has_result = true;
-    }
-    decl_drop(&sproto_response_decl, &r);
-    return status_ok;
 }
 
 // Go's json.Unmarshal(result, out): no result, Go's nil RawMessage, fails as an empty text does.
@@ -545,158 +531,59 @@ STATUS enum status sproto_call(str method, str params, const struct decl_type *o
     return sproto_call_for(SPROTO_CALL_TIMEOUT_MS, method, params, out_type, out, a, err);
 }
 
-// A JSON string's text, through a record holding it (null reads as "", as Go's does).
-#define SPROTO_TEXT(X) X(string, text, "t")
-DECL_RECORD(sproto_text_value, SPROTO_TEXT);
-DECL_DESCRIBE(sproto_text_value, SPROTO_TEXT, .defaulted = true, .null_empty = true);
+// ---- holds and wakes
 
 STATUS enum status sproto_wait_wake(str session, struct buf *text, struct error *err) {
-    struct buf params;
-    buf_init(&params, alloc_heap());
-    sproto_json_string(session, &params);
-    struct sproto_response r = {0};
-    struct platform_stream stream;
-    enum status s = sproto_dial(0, STR("wake"), buf_str(&params), false, &r, &stream, err);
-    buf_drop(&params);
-    if (s != status_ok) {
-        return s;
+    if (session.len == 0) {
+        error_set(err, "a wake needs a session");
+        return status_failed;
     }
-    platform_stream_close(&stream);
-    str result = r.result.some ? buf_str(&r.result.value) : STR("");
-    if (!r.result.some || blank(result)) {
-        error_set(err, "unexpected end of JSON input");
-        s = status_failed;
-    } else {
-        struct buf wrapped;
-        buf_init(&wrapped, alloc_heap());
-        buf_put(&wrapped, STR("{\"t\":"));
-        buf_put(&wrapped, result);
-        buf_put_byte(&wrapped, '}');
-        struct sproto_text_value v = {0};
-        s = decl_json_read(&sproto_text_value_decl, buf_str(&wrapped), &v, alloc_heap(), err);
-        if (s == status_ok) {
-            buf_put(text, buf_str(&v.text));
+    struct kept *k = kept_new(true, session, STR(""));
+    struct here *h = nullptr;
+    enum status s = reach(0, &h, err);
+    if (s == status_ok) {
+        here_take();
+        kept_place(h, k);
+        here_give();
+        here_leave(h);
+        here_take();
+        while (!k->answered && !k->let_go) {
+            platform_cond_wait(&here_moved, &here_lock);
         }
-        decl_drop(&sproto_text_value_decl, &v);
-        buf_drop(&wrapped);
+        if (!k->answered) {
+            error_set(err, "the world ended while a wake was waited for");
+            s = status_failed;
+        }
+        here_give();
     }
-    decl_drop(&sproto_response_decl, &r);
+    if (s == status_ok) {
+        buf_put(text, buf_str(&k->text));
+    }
+    kept_free(k);
     return s;
 }
 
-// ---- holds
-
-// A hold over the socket: the connection that holds it now, whether its caller let it go, and
-// who still refers to it (the keeper and the caller's release; the last frees it).
-struct held {
-    struct platform_mutex lock;
-    struct platform_stream stream;
-    bool let_go;
-    int refs;
-    struct buf params;
-};
-
-static void held_unref(struct held *h) {
-    platform_mutex_lock(&h->lock);
-    bool last = --h->refs == 0;
-    platform_mutex_unlock(&h->lock);
-    if (last) {
-        buf_drop(&h->params);
-        platform_mutex_finish(&h->lock);
-        ALLOC_DROP(alloc_heap(), h, 1);
-    }
-}
-
-static void let_go(void *context) {
-    struct held *h = context;
-    platform_mutex_lock(&h->lock);
-    h->let_go = true;
-    if (h->stream.socket != -1) {
-        platform_stream_shutdown(h->stream);
-    }
-    platform_mutex_unlock(&h->lock);
-    held_unref(h);
-}
-
-// Holds again each time the connection ends while the caller still holds, until a hold fails.
-static void keep(void *arg) {
-    struct held *h = arg;
-    char chunk[4096];
-    for (;;) {
-        platform_mutex_lock(&h->lock);
-        struct platform_stream stream = h->stream;
-        platform_mutex_unlock(&h->lock);
-        for (;;) {
-            size_t n = 0;
-            struct error ignored;
-            if (platform_stream_read(stream, chunk, sizeof chunk, &n, &ignored) != status_ok || n == 0) {
-                break;
-            }
-        }
-        platform_mutex_lock(&h->lock);
-        bool done = h->let_go;
-        platform_mutex_unlock(&h->lock);
-        struct sproto_response r = {0};
-        struct platform_stream next = {.socket = -1};
-        struct error ignored;
-        if (!done && sproto_dial(SPROTO_CALL_TIMEOUT_MS, STR("hold"), buf_str(&h->params), true, &r, &next,
-                                 &ignored) == status_ok) {
-            decl_drop(&sproto_response_decl, &r);
-        } else {
-            done = true;
-        }
-        platform_mutex_lock(&h->lock);
-        platform_stream_close(&h->stream);
-        if (h->let_go) {
-            done = true;
-            platform_stream_close(&next);
-        }
-        h->stream = next;
-        platform_mutex_unlock(&h->lock);
-        if (done) {
-            break;
-        }
-    }
-    held_unref(h);
+static void hold_let_go(void *context) {
+    kept_free(context);
 }
 
 STATUS enum status sproto_hold(str session, str label, struct sproto_release *release, struct error *err) {
     *release = (struct sproto_release){0};
-    struct allocator *heap = alloc_heap();
-    struct sproto_hold_request h = {0};
-    buf_init(&h.session, heap);
-    buf_init(&h.label, heap);
-    buf_put(&h.session, session);
-    buf_put(&h.label, label);
-    const struct sproto_local *l = local_now();
-    if (l != nullptr) {
-        *release = l->hold(l->context, &h);
-        decl_drop(&sproto_hold_request_decl, &h);
-        return status_ok;
-    }
-    struct held *held = ALLOC_ZEROED(heap, struct held, 1);
-    platform_mutex_init(&held->lock);
-    buf_init(&held->params, heap);
-    decl_json_write(&sproto_hold_request_decl, &h, decl_json_compact, &held->params);
-    decl_drop(&sproto_hold_request_decl, &h);
-    struct sproto_response r = {0};
-    if (sproto_dial(SPROTO_CALL_TIMEOUT_MS, STR("hold"), buf_str(&held->params), false, &r, &held->stream, err) !=
-        status_ok) {
-        held->refs = 1;
-        held_unref(held);
+    if (session.len == 0 || label.len == 0) {
+        error_set(err, "a hold needs a session and a label");
         return status_failed;
     }
-    decl_drop(&sproto_response_decl, &r);
-    held->refs = 2;
-    struct platform_thread *t;
-    if (platform_thread_start(keep, held, 0, "strip hold", &t, err) != status_ok) {
-        platform_stream_close(&held->stream);
-        held->refs = 1;
-        held_unref(held);
+    struct kept *k = kept_new(false, session, label);
+    struct here *h = nullptr;
+    if (reach(SPROTO_CALL_TIMEOUT_MS, &h, err) != status_ok) {
+        kept_free(k);
         return status_failed;
     }
-    platform_thread_detach(t);
-    *release = (struct sproto_release){.release = let_go, .context = held};
+    here_take();
+    kept_place(h, k);
+    here_give();
+    here_leave(h);
+    *release = (struct sproto_release){.release = hold_let_go, .context = k};
     return status_ok;
 }
 

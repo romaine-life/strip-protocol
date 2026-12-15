@@ -13,8 +13,6 @@ DECL_DESCRIBE(sproto_conversation, SPROTO_CONVERSATION, SPROTO_GO);
 DECL_DESCRIBE(sproto_timing, SPROTO_TIMING, SPROTO_GO);
 DECL_DESCRIBE(sproto_run_event, SPROTO_RUN_EVENT, SPROTO_GO);
 DECL_DESCRIBE(sproto_job_event, SPROTO_JOB_EVENT, SPROTO_GO);
-DECL_DESCRIBE(sproto_request, SPROTO_REQUEST, .defaulted = true);
-DECL_DESCRIBE(sproto_response, SPROTO_RESPONSE, .defaulted = true);
 DECL_DESCRIBE(sproto_conversation_ref, SPROTO_CONVERSATION_REF, SPROTO_GO);
 DECL_DESCRIBE(sproto_save_request, SPROTO_SAVE_REQUEST, SPROTO_GO);
 DECL_DESCRIBE(sproto_wait_request, SPROTO_WAIT_REQUEST, SPROTO_GO);
@@ -308,14 +306,6 @@ void sproto_dir(struct buf *out) {
     sproto_base(&base);
     platform_path_join(out, buf_str(&base), STR("strip-owner"));
     buf_drop(&base);
-}
-
-void sproto_socket_path(struct buf *out) {
-    struct buf dir;
-    buf_init(&dir, alloc_heap());
-    sproto_dir(&dir);
-    platform_path_join(out, buf_str(&dir), STR("owner.sock"));
-    buf_drop(&dir);
 }
 
 // ---- approvals

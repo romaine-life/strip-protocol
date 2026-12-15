@@ -1,6 +1,6 @@
 // The strip's protocol (ix/strip-protocol, ORD-129): what every program that talks to strip-owner
 // shares. The records and their JSON, the notices and posts in strip-owner's words, and the
-// client that calls strip-owner over its socket. The C port of the Rust crate, which ported the Go
+// client that calls strip-owner, in the one process. The C port of the Rust crate, which ported the Go
 // package records; the Rust is in this repository's history.
 //
 // Strings are base's str; owned text is base's struct buf; a record's text fields are bufs a read
@@ -138,19 +138,7 @@ DECL_RECORD(sproto_run_event, SPROTO_RUN_EVENT);
     X(string, url, "url")
 DECL_RECORD(sproto_job_event, SPROTO_JOB_EVENT);
 
-// ---- the requests and answers over strip-owner's socket
-
-// One request: its method and its parameters' JSON. One answer: its result's JSON (none when it
-// had none), or the error it is.
-#define SPROTO_REQUEST(X)                                                                                          \
-    X(string, method, "method")                                                                                    \
-    X(opt(raw), params, "params", .flags = DECL_OMIT_EMPTY)
-DECL_RECORD(sproto_request, SPROTO_REQUEST);
-
-#define SPROTO_RESPONSE(X)                                                                                         \
-    X(opt(raw), result, "result", .flags = DECL_OMIT_EMPTY)                                                        \
-    X(string, error, "error", .flags = DECL_OMIT_EMPTY)
-DECL_RECORD(sproto_response, SPROTO_RESPONSE);
+// ---- the requests strip-owner answers, as the JSON of a method's params
 
 // Names a conversation: id is the store's key, session what PRs link to.
 #define SPROTO_CONVERSATION_REF(X)                                                                                 \
@@ -158,7 +146,7 @@ DECL_RECORD(sproto_response, SPROTO_RESPONSE);
     X(string, session, "Session")
 DECL_RECORD(sproto_conversation_ref, SPROTO_CONVERSATION_REF);
 
-// Store.Save over the wire; state as sproto_conversation's.
+// Store.Save's; state as sproto_conversation's.
 #define SPROTO_SAVE_REQUEST(X)                                                                                     \
     X(string, id, "ID")                                                                                            \
     X(i64, version, "Version")                                                                                     \
@@ -195,7 +183,7 @@ DECL_RECORD(sproto_hold_request, SPROTO_HOLD_REQUEST);
     X(opt(raw), reading, "reading")
 DECL_RECORD(sproto_account_reading, SPROTO_ACCOUNT_READING);
 
-// An ask over the wire.
+// An ask.
 #define SPROTO_ASK_REQUEST(X)                                                                                      \
     X(string, session, "session")                                                                                  \
     X(string, text, "text")
@@ -267,7 +255,7 @@ void sproto_finished(const struct sproto_note *n, struct allocator *a, struct sp
 void sproto_timings_drop(struct sproto_timings *t);
 
 // Where this user's state lives: $XDG_STATE_HOME, else ~/.local/state; and strip-owner's folder
-// in it, with its database, socket, lock and log. Appended to out.
+// in it, with its database, lock and log. Appended to out.
 void sproto_base(struct buf *out);
 void sproto_dir(struct buf *out);
 
@@ -695,78 +683,91 @@ DECL_RECORD(sproto_approval_request, SPROTO_APPROVAL_REQUEST);
 // What is wrong with the request, in err; status_ok for nothing.
 STATUS enum status sproto_approval_check(const struct sproto_approval_request *r, struct error *err);
 
-// ---- the client: calls over strip-owner's socket
+// ---- the client: calls on strip-owner, which serves in this process
 
-// How long a call waits for each answer.
+// How long a call waits for an owner, and then for its answer.
 #define SPROTO_CALL_TIMEOUT_MS 15000u
 
-// The one place a tool reaches the owner: <sproto_dir>/owner.sock, appended to out.
-void sproto_socket_path(struct buf *out);
-
-// What answers calls and holds inside this process instead of over the socket: strip-owner's own
-// server, and tests. dispatch answers method with params, appending the answer's JSON to result,
-// or fails with the error it is; hold holds h's session until release(release_context) is called.
+// What lets a hold go.
 struct sproto_release {
     void (*release)(void *context);
     void *context;
 };
+// Who hears a session's wake: told takes text and says whether its waiter still waited. It only
+// takes it in, so it may be called under the server's lock.
+struct sproto_wake_to {
+    bool (*told)(void *context, str text);
+    void *context;
+};
+// What answers this process's calls: strip-owner's server, or a test's. dispatch answers method with
+// params, appending the answer's JSON to result, or fails with the error it is; each runs on a
+// thread of its own, so it is called by many at once, and allocates from the heap of the app that
+// registered it. hold holds h's session until its release is called. wake tells to of session's next
+// wake, "" when a newer waiter takes over, until its release is called, after which told isn't. end
+// has whatever waits inside return now. hold, wake and end may be nullptr, for what answers calls
+// alone.
 struct sproto_local {
     enum status (*dispatch)(void *context, str method, str params, struct buf *result, struct error *err);
     struct sproto_release (*hold)(void *context, const struct sproto_hold_request *h);
+    struct sproto_release (*wake)(void *context, str session, const struct sproto_wake_to *to);
+    void (*end)(void *context);
     void *context;
 };
-// Makes this process answer its own calls (nullptr: the socket again).
+// Makes local (copied) what answers this process's calls, the holds and wakes its callers keep put
+// on it first. nullptr: none answers, as strip-owner's serve ends. It returns once every call inside
+// the one before has finished, so what that one answered from may then be freed; never from a method.
 void sproto_use_local(const struct sproto_local *local);
+// From now on a call finds no owner here and waits for the next, while those inside finish (but for
+// the calls of the owner's own app, which it answers to the end). From any thread, a method's too.
+void sproto_local_end(void);
+// Whether an owner answers calls here now.
+bool sproto_owner_serves(void);
 
-// The client's settings tests change: how a caller waits for the owner to listen
-// (sproto_await_owner), and how long a dropped call waits for the owner again. nullptr restores the
-// defaults.
+// What tests change of the client: how a caller waits for the owner to serve (sproto_await_owner).
+// nullptr restores it.
 struct sproto_settings {
     enum status (*await_owner)(uint64_t within_ms, struct error *err);
-    uint64_t restart_within_ms;
 };
 void sproto_set_settings(const struct sproto_settings *s);
-// How long a call whose connection dropped waits for strip-owner to listen again before it fails:
-// Go's RestartWithin, 2 minutes.
-uint64_t sproto_restart_within_ms(void);
-void sproto_set_restart_within_ms(uint64_t ms);
 
 // Go's %v of a Duration in nanoseconds: "2m0s", "1s", "500ms", "1.5s"; appended to out.
 void sproto_go_duration(int64_t nanoseconds, struct buf *out);
 
 // Runs method on the owner with params (JSON; empty for none) and appends its answer's JSON to
-// result; *has_result false where the answer had none. Each answer is waited for at most
-// timeout_ms (0: as long as it takes). When no owner answers it waits for one to listen; a
-// connection that drops is asked again where that is safe (redial.go).
+// result; *has_result says it answered. When no owner serves it waits for one to, at most
+// timeout_ms, and then for the answer at most timeout_ms (0: as long as it takes). A call whose time
+// runs out may still be done. A call inside an owner that stops is answered; one that comes after
+// waits for the next owner.
 STATUS enum status sproto_call_json(uint64_t timeout_ms, str method, str params, struct buf *result,
                                     bool *has_result, struct error *err);
 // sproto_call_json, then its answer read into out as out_type (a's), Go's json.Unmarshal; with
-// out_type nullptr the answer is let go. An answer with no result fails, as Go's Unmarshal of an
-// empty text does.
+// out_type nullptr the answer is let go.
 STATUS enum status sproto_call_for(uint64_t timeout_ms, str method, str params, const struct decl_type *out_type,
                                    void *out, struct allocator *a, struct error *err);
 // sproto_call_for within SPROTO_CALL_TIMEOUT_MS.
 STATUS enum status sproto_call(str method, str params, const struct decl_type *out_type, void *out,
                                struct allocator *a, struct error *err);
-// Waits for session's next wake, appended to text: "" when a newer hook took over.
+// Waits for session's next wake, appended to text: "" when a newer hook took over. It lasts while
+// strip-owner restarts, and fails when the calling app's World ends.
 STATUS enum status sproto_wait_wake(str session, struct buf *text, struct error *err);
 // Holds session's window while the caller runs: until sproto_release_call(*release), or until the
-// process ends. A hold whose connection drops is held again once the owner is back.
+// calling app's World ends. An owner that comes back holds it again.
 STATUS enum status sproto_hold(str session, str label, struct sproto_release *release, struct error *err);
 void sproto_release_call(struct sproto_release *release);
 
 // ---- the owner, started by the world (await.go, find.go)
 
-// The channel strip-owner serve signals in its world once it listens.
+// The channel strip-owner serve signals in its world once it answers calls.
 #define SPROTO_OWNER_CHANNEL "strip-owner"
-// The PC's one world, which a caller outside every world reaches the owner through.
+// The PC's one world, which a thread with no World asks for the owner.
 #define SPROTO_PC_WORLD "at"
 
-// Returns once strip-owner listens, having its world start it if none is running, or fails once
+// Returns once strip-owner serves, having its world start it if none is running, or fails once
 // within_ms passes (0: as long as it takes). It is told, never asks again: it subscribes to the
 // world's signals, starts the owner, and waits for the owner's signal, or for the copy it started
 // to say it is ready or to end. An app in the world's own process asks on its run thread's World
-// (lang_world_current), which it never closes: a copy it started that hasn't listened within_ms is ended (ORD-1004).
+// (lang_world_current), which it never closes: a copy it started that
+// doesn't serve within_ms is ended (ORD-1004).
 STATUS enum status sproto_await_owner(uint64_t within_ms, struct error *err);
 // Has the world this caller runs in (or the PC's world, for a caller in none) start the owner,
 // strip-owner serve, as a role of its own, and doesn't wait for it. An app in the world's own
@@ -776,5 +777,15 @@ STATUS enum status sproto_start(struct error *err);
 // an app of the table on a thread of its own), and doesn't wait for it. An app of the world asks
 // through its thread's World (lang_world_current); a command typed outside dials the world it runs in.
 STATUS enum status sproto_role_start(str name, const str *args, size_t count, struct error *err);
+
+
+// On an app's run thread: calls ended(context), on a thread of its own, once the app's World ends
+// (the world ending, or the app asked to end as its pane's close asks), which is what ends an app
+// that otherwise waits on nothing of the world's, as strip-owner's serve does (ORD-1004). nullptr on
+// a thread with no World, or when the World can't be heard. sproto_world_end_stop lets go of it
+// without calling ended, and waits for its thread; nullptr does nothing.
+struct sproto_world_end;
+struct sproto_world_end *sproto_world_end_start(void (*ended)(void *context), void *context);
+void sproto_world_end_stop(struct sproto_world_end *e);
 
 #endif

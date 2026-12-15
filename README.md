@@ -6,8 +6,9 @@
 
 The strip's protocol: what every program that talks to strip-owner shares. strip-owner holds
 the strip's records (which conversation owns which PR, each PR's state and delivery, each
-conversation's work packages) and answers over its socket; strip, work-item-management,
-claude-pane, the PR engine and the rest reach it with `sproto_call`.
+conversation's work packages). It is an app in ix's one process, as strip, work-item-management,
+claude-pane, the PR engine and the rest are, and they reach it with `sproto_call`, a call in the
+process: there is no socket or port.
 
 In C (ported from Rust in ORD-129), the world component `ix/strip-protocol`, prefix `sproto_`,
 its API in [`include/sproto.h`](include/sproto.h). The Rust is in this repository's history.
@@ -23,41 +24,41 @@ its API in [`include/sproto.h`](include/sproto.h). The Rust is in this repositor
   program's words go in the Claude rows with `sproto_notice_said`, as do hashes, ids and
   commands. The delivered post, the held post and the CI line are here in the same words, byte
   for byte.
-- The client: `sproto_call` / `sproto_call_for` / `sproto_call_json` over the socket at
-  `sproto_socket_path`, `sproto_hold` for a live hold, `sproto_wait_wake` for a pr-wake hook's
-  wait, `sproto_start` to have the world start strip-owner, `sproto_await_owner` to wait for it
-  to listen, and `sproto_role_start` to have the caller's world start an app (`role start -R`; in the one
-  process an app asks through its thread's World, a command typed outside dials its world).
-- Waiting for the owner: a call that finds no owner listening waits to be told it is, then
-  dials once; our pieces never poll each other (kb ordos-no-polling-between-our-pieces).
-  strip-owner serve signals the channel `strip-owner` (`SPROTO_OWNER_CHANNEL`) in its world once
-  it listens, and says it is ready. A caller subscribes to the world's
-  signals, has the world start `strip-owner serve` as a role (ready once told), and waits for the
-  signal, or for the copy it started to be ready or to end (failing at once with that copy's exit
-  and output), within its call's own timeout (a wake's wait: as long as it takes).
-- Restarts: a call whose connection drops before its answer, as when strip-owner restarts under
-  it, waits for the owner as above and asks again, for up to `sproto_restart_within_ms` (2
-  minutes) after the drop. Reads, waits, holds and the keyed writes (`note`, `land`, `own`,
-  `remote-wait`, `continue`, `account`, `changed`, `check-hold`) are asked again; `give`, `save`,
-  `ask`, `approval`, `rerun` and `stop` fail instead, saying whether they happened is unknown. A
-  wait asked again ends with the new strip-owner's count, so its caller reads and waits again. An
-  answer, an error answer included, is never asked again.
-- The in-process hook: inside strip-owner, `sproto_use_local` hands calls and holds to its own
-  server, so it answers itself without the socket.
+- The client: `sproto_call` / `sproto_call_for` / `sproto_call_json`, `sproto_hold` for a live hold,
+  `sproto_wait_wake` for a pr-wake hook's wait, `sproto_start` to have the world start strip-owner,
+  `sproto_await_owner` to wait for it to serve, and `sproto_role_start` to have the caller's world
+  start an app (`role start -R`; in the one process an app asks through its thread's World, a command
+  typed outside dials its world).
+- How a call reaches strip-owner: its serve registers its server with `sproto_use_local`, and a
+  call finds it there. The method runs on a thread of strip-owner's own, in strip-owner's heap,
+  while the caller waits; the answer is copied into the caller's. A caller whose time runs out
+  goes, and the method finishes.
+- Waiting for the owner: a call that finds no owner waits to be told one serves, then calls once;
+  our pieces never poll each other (kb ordos-no-polling-between-our-pieces). strip-owner serve
+  signals the channel `strip-owner` (`SPROTO_OWNER_CHANNEL`) in its world once it is registered,
+  and says it is ready. A caller subscribes to the world's signals, has the world start
+  `strip-owner serve` as a role (ready once told), and waits for the signal, or for the copy it
+  started to be ready or to end (failing at once with that copy's exit and output), within its
+  call's own timeout (a wake's wait: as long as it takes).
+- Restarts: an owner that stops answers the calls inside it first, a `wait` among them returning at
+  once with the count it has (`sproto_local_end`), and `sproto_use_local(nullptr)` returns when the
+  last is out. A call that comes meanwhile waits for the next owner. A hold and a wait for a wake are
+  kept here, taken off the owner that goes and put on the one that comes, until their caller lets
+  them go or its World ends (`sproto_world_end_start`).
 
 The SQLite store and the server are [strip-store](https://forgejo.romaine.life/ix/strip-store),
-which only strip-owner and claude-pane need. The socket's methods and JSON are unchanged by the
-port, so C, Rust and Go programs talk over the same socket.
+which only strip-owner needs, and tests.
 
 | File | What it is |
 | --- | --- |
-| `src/records.c` | The records' names and states (note.go), the timings, the state folder and socket |
+| `src/records.c` | The records' names and states (note.go), the timings, the state folder |
 | `src/notice.c`, `src/text.c` | Notices and markdown; Go's strings, paths and quoting |
 | `src/deliver.c` | Deliveries: each target's steps, the delivered post |
 | `src/holdpost.c`, `src/ciload.c` | The held post, its checks table and steps to come; the CI load and a PR's place in line |
 | `src/apply.c` | A job event applied to a PR's checks, a job page's path (Go's net/url) |
-| `src/client.c` | Calls over the socket, the redial rules, holds |
+| `src/client.c` | The owner serving here, calls on it, holds and wakes |
 | `src/awaiting.c` | The owner, awaited and started through the world (ix/language) |
+| `src/worldend.c` | An app hearing its World end |
 
 ## Using it
 
@@ -80,8 +81,8 @@ decl_drop(&sproto_mark_decl, &m);
 | `wait_wake` | `sproto_wait_wake` |
 | `await_owner`, `start`, `role_start`, `start_beside` | `sproto_await_owner`, `sproto_start`, `sproto_role_start` |
 | `use_local`, `Local` | `sproto_use_local`, `struct sproto_local` |
-| `RESTART_WITHIN`, `set_restart_within`, the test seams | `sproto_restart_within_ms`, `sproto_set_restart_within_ms`, `sproto_set_settings` |
-| `socket_path`, `dir`, `base` | `sproto_socket_path`, `sproto_dir`, `sproto_base` |
+| the test seams | `sproto_set_settings` |
+| `dir`, `base` | `sproto_dir`, `sproto_base` |
 | `Note::key`, `ref_`, `commit`, `done`, `releasing`, `running`, `phase`, `cell` | `sproto_note_key`, `_ref`, `_commit`, `_done`, `_releasing`, `_running`, `_phase`, `_cell` |
 | `Target::step`, `does`, `did`, `ahead`, `facts`, `installer` | `sproto_target_step`, `_does`, `_did`, `_ahead`, `_facts`, `_installer` |
 | `Delivery::open`, `doing`, `stage`, `now`, `now_key`, `post`, `carried` | `sproto_delivery_open`, `_doing`, `_stage`, `_now`, `_now_key`, `_post`, `_carried` |
@@ -101,8 +102,8 @@ decl_drop(&sproto_mark_decl, &m);
   not case-insensitively as Go's did. Go's `[]byte` is its base64 text in the record.
 - Paths aren't cleaned as Go's `filepath.Join` cleaned them. A job page's URL path keeps the
   bytes its escapes decode to, where the Rust made them UTF-8 lossily.
-- A reply that isn't JSON fails once its line has ended, with ix/decl's words for what is wrong.
-  A dropped connection is told apart from a timeout by ix/platform's stream failures.
+- No socket: the Rust and the Go dialled `owner.sock`, and asked again after a connection dropped.
+  Here a call is never cut off under its caller, so nothing is asked twice.
 - `sproto_apply_job` changes the note it is given, where the Rust returned a new one.
 
 ## Testing
@@ -114,8 +115,8 @@ bootstrap test ix/strip-protocol=<this checkout>   # in an ix/ix checkout (ix.md
 ```
 
 The tests are the Go's, carried over as the Rust had them. The client tests start no strip-owner
-and never reach the live socket or a live world: each runs a fake owner on a socket in its own
-state folder, and where the Rust slept for the fake to turn they wait on what it does. Windows
+and never reach a live world: each registers a fake owner in its own process, and where the Rust
+slept for the fake to turn they wait on what it does. Windows
 and Linux CI run the C suite: the build and tests under the sanitizers, clang-tidy and c-checker.
 
 ## Shipping

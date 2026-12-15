@@ -89,11 +89,4 @@ int64_t sproto_usual_of(struct sproto_usual usual, str repo, str stage);
 // The JSON text of a string, appended to out.
 void sproto_json_string(str s, struct buf *out);
 
-// Connects to strip-owner's socket at path; err in Go's words ("dial unix <path>: connect: ...").
-STATUS enum status sproto_dial_socket(str path, struct platform_stream *out, struct error *err);
-// Asks strip-owner method and gives its answer (r, the caller's to drop with sproto_response_decl)
-// with the connection still open (out), redialling where a dropped call may be asked again.
-STATUS enum status sproto_dial(uint64_t timeout_ms, str method, str params, bool after_drop,
-                               struct sproto_response *r, struct platform_stream *out, struct error *err);
-
 #endif

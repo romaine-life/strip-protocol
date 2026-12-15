@@ -1,9 +1,9 @@
 // sproto_await_owner in the world's own process (ORD-1004): an app is no world's caller there, so
 // it asks on the World it was handed (lang_world_current), named by its socket, and never closes
-// it. A copy it started that says it is ready ends the wait; one that never listens in time is
+// it. A copy it started that says it is ready ends the wait; one that never serves in time is
 // ended (RoleStop), which answers the wait, and the app's World is still open afterwards. A core in
-// the test answers through the door, as entry's world does; no owner listens in the test's own
-// state folder.
+// the test answers through the door, as entry's world does; no owner serves
+// there. Then an app's World ending, and what of its holds and waits ends with it.
 #include "sproto.h"
 
 #include <test_harness.h>
@@ -137,30 +137,16 @@ static void core_run(void *arg) {
     }
 }
 
-// An app's World in process on a core in the test, set as the thread's, in a state folder no
-// owner listens in.
+// An app's World in process on a core in the test, set as the thread's.
 struct app {
     struct core core;
     struct lang_door *door;
     struct lang_world *world;
-    struct buf base;
 };
 
 static void app_begin(struct app *t, bool ready) {
-    static atomic_int n;
     struct error err;
     *t = (struct app){.core = {.ready = ready}};
-    buf_init(&t->base, alloc_heap());
-    struct buf tmp;
-    buf_init(&tmp, alloc_heap());
-    platform_temp_dir(&tmp);
-    struct buf name;
-    buf_init(&name, alloc_heap());
-    buf_format(&name, "strip-protocol-inproc-%u-%d", (unsigned)platform_process_id(), atomic_fetch_add(&n, 1));
-    platform_path_join(&t->base, buf_str(&tmp), buf_str(&name));
-    platform_env_set(platform_env_xdg_state, buf_str(&t->base));
-    buf_drop(&name);
-    buf_drop(&tmp);
     buf_init(&t->core.socket, alloc_heap());
     lang_ix_address(STR("stagetest"), &t->core.socket);
     t->core.inbox = platform_queue_new(alloc_heap(), sizeof(struct lang_envelope *));
@@ -190,8 +176,6 @@ static void app_end(struct app *t) {
     lang_door_free(t->door);
     platform_queue_unref(t->core.inbox);
     buf_drop(&t->core.socket);
-    platform_env_remove(platform_env_xdg_state);
-    buf_drop(&t->base);
 }
 
 TEST(in_process_a_copy_that_says_ready_ends_the_wait_on_the_apps_world) {
@@ -205,16 +189,98 @@ TEST(in_process_a_copy_that_says_ready_ends_the_wait_on_the_apps_world) {
     CHECK(t.core.stops == 0);
 }
 
-TEST(in_process_a_copy_that_never_listens_is_ended_and_the_apps_world_stays_open) {
+TEST(in_process_a_copy_that_never_serves_is_ended_and_the_apps_world_stays_open) {
     struct app t;
     app_begin(&t, false);
     struct error err = {0};
     CHECK(sproto_await_owner(100, &err) == status_failed);
-    CHECK(says(error_text(&err), "didn't start listening within"));
+    CHECK(says(error_text(&err), "didn't start serving within"));
     CHECK(says(error_text(&err), "stagetest"));
     CHECK(still_open(&t));
     app_end(&t);
     CHECK(t.core.starts == 1);
     CHECK(t.core.waits == 1);
     CHECK(t.core.stops == 1);
+}
+
+// Each World end heard, sent on the queue.
+static void count_ended(void *context) {
+    int one = 1;
+    CHECK(platform_queue_send(context, &one));
+}
+
+TEST(an_app_hears_its_worlds_end_and_a_let_go_isnt_one) {
+    struct app t;
+    app_begin(&t, true);
+    struct platform_queue *ended = platform_queue_new(alloc_heap(), sizeof(int));
+    // Let go of while the World lives: nothing ended.
+    struct sproto_world_end *e = sproto_world_end_start(count_ended, ended);
+    CHECK(e != nullptr);
+    sproto_world_end_stop(e);
+    CHECK(platform_queue_len(ended) == 0);
+    // The World ending (the world's end, or the app asked to end): told, on its own thread.
+    e = sproto_world_end_start(count_ended, ended);
+    CHECK(e != nullptr);
+    lang_world_close(t.world);
+    int got = 0;
+    CHECK(platform_queue_recv_ms(ended, &got, 10000) == platform_recv_got);
+    sproto_world_end_stop(e);
+    CHECK(platform_queue_len(ended) == 0);
+    platform_queue_unref(ended);
+    app_end(&t);
+}
+
+TEST(a_thread_with_no_world_has_no_end_to_hear) {
+    CHECK(sproto_world_end_start(count_ended, nullptr) == nullptr);
+    sproto_world_end_stop(nullptr);
+}
+
+STATUS static enum status no_answer(void *context, str method, str params, struct buf *result, struct error *err) {
+    (void)context;
+    (void)method;
+    (void)params;
+    (void)result;
+    (void)err;
+    return status_ok;
+}
+
+static struct sproto_release hold_kept(void *context, const struct sproto_hold_request *h) {
+    (void)h;
+    return (struct sproto_release){.release = count_ended, .context = context};
+}
+
+static struct sproto_release wake_never(void *context, str session, const struct sproto_wake_to *to) {
+    (void)session;
+    (void)to;
+    // Asked to end while it waits.
+    lang_world_close(lang_world_current());
+    return (struct sproto_release){.release = count_ended, .context = context};
+}
+
+// A hold and a wait for a wake end with the app that made them, though it never lets go.
+TEST(a_hold_and_a_wake_wait_end_with_their_callers_world) {
+    struct platform_queue *released = platform_queue_new(alloc_heap(), sizeof(int));
+    struct sproto_local local = {.dispatch = no_answer, .hold = hold_kept, .wake = wake_never, .context = released};
+    sproto_use_local(&local);
+    struct error err;
+    int got = 0;
+    struct app t;
+    app_begin(&t, true);
+    struct sproto_release release;
+    must(sproto_hold(STR("s1"), STR("label"), &release, &err), &err);
+    lang_world_close(t.world);
+    CHECK(platform_queue_recv_ms(released, &got, 10000) == platform_recv_got);
+    sproto_release_call(&release);
+    app_end(&t);
+
+    app_begin(&t, true);
+    struct buf text;
+    buf_init(&text, alloc_heap());
+    CHECK(sproto_wait_wake(STR("s1"), &text, &err) == status_failed);
+    CHECK(says(error_text(&err), "the world ended"));
+    buf_drop(&text);
+    app_end(&t);
+    sproto_use_local(nullptr);
+    CHECK(platform_queue_len(released) == 1); // the wake's, once
+    platform_queue_unref(released);
 }
