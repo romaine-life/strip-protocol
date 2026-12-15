@@ -6,7 +6,7 @@
 // state folder.
 #include "sproto.h"
 
-#include <ammon_test.h>
+#include <test_harness.h>
 #include <language.h>
 #include <platform.h>
 

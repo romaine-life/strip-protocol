@@ -5,7 +5,7 @@
 // hears queued for the test.
 #include "sproto.h"
 
-#include <ammon_test.h>
+#include <test_harness.h>
 #include <stdatomic.h>
 
 #include "../src/internal.h"

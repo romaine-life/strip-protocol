@@ -2,7 +2,7 @@
 // gourl.rs and client.rs's durations), carried over.
 #include "sproto.h"
 
-#include <ammon_test.h>
+#include <test_harness.h>
 
 #include "../src/internal.h"
 

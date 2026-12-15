@@ -3,7 +3,7 @@
 // takes it to start a table app on a thread of its own. A core in the test answers it.
 #include "sproto.h"
 
-#include <ammon_test.h>
+#include <test_harness.h>
 #include <language.h>
 #include <platform.h>
 

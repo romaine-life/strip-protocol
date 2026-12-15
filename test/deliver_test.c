@@ -2,7 +2,7 @@
 // as strip-owner keeps them.
 #include "sproto.h"
 
-#include <ammon_test.h>
+#include <test_harness.h>
 
 #include "../src/internal.h"
 
