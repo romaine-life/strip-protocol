@@ -75,20 +75,6 @@ STATUS static enum status told_when_listening(uint64_t within_ms, struct error *
     return s;
 }
 
-STATUS static enum status no_host(uint64_t within_ms, struct error *err) {
-    (void)within_ms;
-    error_set(err, "the test has no host");
-    return status_failed;
-}
-
-static uint32_t medium(void) {
-    return PLATFORM_INTEGRITY_MEDIUM;
-}
-
-static uint32_t low(void) {
-    return PLATFORM_INTEGRITY_LOW;
-}
-
 // The test's own state folder (XDG_STATE_HOME), with strip-owner never started for real and a
 // restart allowance of within_ms.
 struct test_socket {
@@ -111,9 +97,7 @@ static void test_socket(struct test_socket *t, uint64_t within_ms) {
     must(platform_dir_create_all(B(dir), &err), &err);
     sproto_set_settings(&(struct sproto_settings){
         .await_owner = told_when_listening,
-        .await_by_host = no_host,
         .restart_within_ms = within_ms,
-        .own_level = medium,
     });
     buf_drop(&dir);
     buf_drop(&name);
@@ -610,17 +594,5 @@ TEST(a_caller_waits_to_be_told_the_owner_listens) {
     EXPECT_EQ(owner_count(o, "changed"), 1);
     call_drop(&c, t);
     owner_free(o);
-    test_socket_drop(&s);
-}
-
-// A caller below Medium integrity, a Claude session's tools, has no host to wait through in the
-// C port, and says so (ORD-166).
-TEST(a_caller_below_medium_says_it_has_no_host) {
-    struct test_socket s;
-    test_socket(&s, 10000);
-    sproto_set_settings(&(struct sproto_settings){.restart_within_ms = 10000, .own_level = low});
-    struct error err;
-    CHECK_NE(sproto_call(STR("changed"), STR("null"), nullptr, nullptr, alloc_heap(), &err), status_ok);
-    EXPECT_CONTAINS(error_text(&err), "this process runs below Medium integrity");
     test_socket_drop(&s);
 }

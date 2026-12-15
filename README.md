@@ -31,11 +31,10 @@ its API in [`include/sproto.h`](include/sproto.h). The Rust is in this repositor
 - Waiting for the owner: a call that finds no owner listening waits to be told it is, then
   dials once; our pieces never poll each other (kb ordos-no-polling-between-our-pieces).
   strip-owner serve signals the channel `strip-owner` (`SPROTO_OWNER_CHANNEL`) in its world once
-  it listens, and says it is ready. A caller at Medium integrity subscribes to the world's
+  it listens, and says it is ready. A caller subscribes to the world's
   signals, has the world start `strip-owner serve` as a role (ready once told), and waits for the
   signal, or for the copy it started to be ready or to end (failing at once with that copy's exit
-  and output), within its call's own timeout (a wake's wait: as long as it takes). A caller below
-  Medium, a Claude session's tools, can't reach the world, and fails saying so (below).
+  and output), within its call's own timeout (a wake's wait: as long as it takes).
 - Restarts: a call whose connection drops before its answer, as when strip-owner restarts under
   it, waits for the owner as above and asks again, for up to `sproto_restart_within_ms` (2
   minutes) after the drop. Reads, waits, holds and the keyed writes (`note`, `land`, `own`,
@@ -91,17 +90,13 @@ decl_drop(&sproto_mark_decl, &m);
 | `Notice`, `new_notice`, `row`, `claude`, `text`, `said` | `struct sproto_notice`, `sproto_notice_new`, `_row`, `_claude`, `_text`, `_said` |
 | `apply_job`, `job_path`, `ci_state` | `sproto_apply_job`, `sproto_job_path`, `sproto_ci_state` |
 | `clock_at`, `took` | `sproto_clock_at`, `sproto_took` |
-| `own_level` | `platform_own_integrity` (ix/platform) |
 
 ## What differs from the Rust
 
 - Not ported (ORD-166): finding a house program where at-update installed it (`find`,
   `find_in`, `look_path`, `listed_paths`); the caller has its world start it instead
-  (`sproto_role_start`). A caller below Medium integrity can't have claude-harness's host wait for
-  the owner (`claude-harness await-owner`), as starting an outsider and reading its output is
-  claude-harness's and ix/shell's alone: it fails saying so. `Process` (a process's image, parent,
-  creation time and integrity by its id), which only strip-store's server used to read a socket
-  peer's integrity, is ix/platform's to give.
+  (`sproto_role_start`). `Process` (a
+  process's image, parent and creation time by its id) is ix/platform's to give.
 - JSON is written as serde_json wrote it (Go's HTML escaping isn't kept), and keys match exactly,
   not case-insensitively as Go's did. Go's `[]byte` is its base64 text in the record.
 - Paths aren't cleaned as Go's `filepath.Join` cleaned them. A job page's URL path keeps the

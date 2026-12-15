@@ -718,15 +718,12 @@ struct sproto_local {
 // Makes this process answer its own calls (nullptr: the socket again).
 void sproto_use_local(const struct sproto_local *local);
 
-// The client's settings tests change: how a caller at Medium integrity or above waits for the
-// owner to listen (sproto_await_owner), how one below waits (its own claude-harness host), how long
-// a dropped call waits for the owner again, and the process's integrity level. nullptr restores the
+// The client's settings tests change: how a caller waits for the owner to listen
+// (sproto_await_owner), and how long a dropped call waits for the owner again. nullptr restores the
 // defaults.
 struct sproto_settings {
     enum status (*await_owner)(uint64_t within_ms, struct error *err);
-    enum status (*await_by_host)(uint64_t within_ms, struct error *err);
     uint64_t restart_within_ms;
-    uint32_t (*own_level)(void);
 };
 void sproto_set_settings(const struct sproto_settings *s);
 // How long a call whose connection dropped waits for strip-owner to listen again before it fails:
@@ -768,9 +765,8 @@ void sproto_release_call(struct sproto_release *release);
 // Returns once strip-owner listens, having its world start it if none is running, or fails once
 // within_ms passes (0: as long as it takes). It is told, never asks again: it subscribes to the
 // world's signals, starts the owner, and waits for the owner's signal, or for the copy it started
-// to say it is ready or to end. The caller needs the world, so it runs at Medium integrity or
-// above. An app in the world's own process asks on its run thread's World (lang_world_current),
-// which it never closes: a copy it started that hasn't listened within_ms is ended (ORD-1004).
+// to say it is ready or to end. An app in the world's own process asks on its run thread's World
+// (lang_world_current), which it never closes: a copy it started that hasn't listened within_ms is ended (ORD-1004).
 STATUS enum status sproto_await_owner(uint64_t within_ms, struct error *err);
 // Has the world this caller runs in (or the PC's world, for a caller in none) start the owner,
 // strip-owner serve, as a role of its own, and doesn't wait for it. An app in the world's own

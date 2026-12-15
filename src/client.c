@@ -31,14 +31,8 @@ static struct sproto_settings settings_now(void) {
     if (s.await_owner == nullptr) {
         s.await_owner = sproto_await_owner;
     }
-    if (s.await_by_host == nullptr) {
-        s.await_by_host = sproto_await_through_host;
-    }
     if (s.restart_within_ms == 0) {
         s.restart_within_ms = 120000;
-    }
-    if (s.own_level == nullptr) {
-        s.own_level = platform_own_integrity;
     }
     return s;
 }
@@ -317,9 +311,7 @@ static bool exchange(struct conn *c, uint64_t timeout_ms, str method, str params
 // ---- reaching the owner
 
 // Reaches the owner. When none answers it waits for one to listen, up to within_ms (0: as long as
-// it takes), then dials once. A caller at Medium integrity or above has the world start one
-// (await_owner). One below, a Claude session's tools on Windows, never starts one, which would run
-// at Low too: it asks its own claude-harness host to wait for it.
+// it takes), then dials once. The world starts one (await_owner).
 STATUS static enum status reach(uint64_t within_ms, struct platform_stream *out, struct error *err) {
     struct buf path;
     buf_init(&path, alloc_heap());
@@ -332,14 +324,7 @@ STATUS static enum status reach(uint64_t within_ms, struct platform_stream *out,
         return status_ok;
     }
     struct sproto_settings now = settings_now();
-    if (now.own_level() < PLATFORM_INTEGRITY_MEDIUM) {
-        struct error e;
-        if (now.await_by_host(within_ms, &e) != status_ok) {
-            str why = error_text(&e);
-            error_set(err, "strip-owner isn't answering at %.*s: %.*s", (int)p.len, p.ptr, (int)why.len, why.ptr);
-            s = status_failed;
-        }
-    } else if (now.await_owner(within_ms, err) != status_ok) {
+    if (now.await_owner(within_ms, err) != status_ok) {
         s = status_failed;
     }
     if (s == status_ok) {
