@@ -108,7 +108,7 @@ decl_drop(&sproto_mark_decl, &m);
 
 ## Testing
 
-anvil/builder builds it and runs its tests under ASan and UBSan, with a leak check at exit:
+ix/builder builds it and runs its tests under ASan and UBSan, with a leak check at exit:
 
 ```powershell
 bootstrap test ix/strip-protocol=<this checkout>   # in an ix/ix checkout (ix.md §8.1)
