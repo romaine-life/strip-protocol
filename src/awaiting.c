@@ -5,32 +5,29 @@
 // found as find.go found it.
 #include "internal.h"
 #include <language.h>
+#include <sessions/calls_wait.h>
+#include <sessions/door.h>
 
-// What lang_world_connect_caller says of a process no world claims.
-#define IN_NO_WORLD "this process is in no world"
+// What the owner is awaited and started in: this app's World (whose events are heard), its run's line to the core,
+// and its pane, if one. strip's pieces are apps of ix and ask the ix they run in (kb
+// ix-is-functions-commands-only-in-the-shell): nothing outside ix dials in.
+struct owner_world {
+    struct lang_world *world;
+    struct sessions_door_line *line;
+    bool has_pane;
+    uint32_t pane;
+};
 
-// The calling process's facts, as the world's requests carry them; f is the caller's to drop.
-static struct lang_caller_facts caller_facts(struct platform_caller_facts *f) {
-    platform_caller_facts(alloc_heap(), f);
-    return (struct lang_caller_facts){
-        .tty = buf_str(&f->tty),
-        .working_directory = buf_str(&f->working_directory),
-        .parent_pids = {f->parent_pids.items, f->parent_pids.len},
-        .pid = f->pid,
-    };
-}
-
-// The name of the world w is, from the socket it listens on (a Query of socket_path with no
-// target), appended to name.
-STATUS static enum status world_name_of(struct lang_world *w, struct buf *name, struct error *err) {
+// The name of the world this runs in, from the socket it listens on (the world's own socket_path field), appended to
+// name.
+STATUS static enum status world_name_of(struct sessions_door_line *line, struct buf *name, struct error *err) {
     struct allocator *a = alloc_heap();
     struct lang_field_ref field = {0};
     lang_field_ref_set_known(&field, lang_field_socket_path);
-    struct lang_query q = {.fields = {&field, 1}};
     struct lang_record *r = nullptr;
-    struct lang_world_error werr;
-    if (lang_world_query(w, &q, &r, &werr) != status_ok) {
-        *err = werr.text;
+    struct sessions_call_error werr;
+    if (sessions_call_record(line, nullptr, &field, 1, a, &r, &werr) != status_ok) {
+        *err = werr.error;
         return status_failed;
     }
     str path = {0};
@@ -50,62 +47,44 @@ STATUS static enum status world_name_of(struct lang_world *w, struct buf *name, 
     return s;
 }
 
-// The world the caller is in, or the PC's world for a caller in none (find.go's ownerWorld):
-// *w and its name appended to name. In the world's own process, which is no world's caller, it is
-// the World the app was handed on its run thread (lang_world_current), and *borrowed says so: it is
-// never closed or freed here (ORD-1004). Otherwise *w is the caller's (lang_world_free).
-STATUS static enum status owner_world(struct lang_world **w, bool *borrowed, struct buf *name, struct error *err) {
-    struct lang_world *app = lang_world_current();
-    *borrowed = app != nullptr;
-    if (app != nullptr) {
-        if (world_name_of(app, name, err) != status_ok) {
-            return status_failed;
-        }
-        *w = app;
-        return status_ok;
+// The world this app runs in, on its run thread, its name appended to name.
+STATUS static enum status owner_world(struct owner_world *w, struct buf *name, struct error *err) {
+    *w = (struct owner_world){.world = lang_world_current(), .line = sessions_core_line_current()};
+    if (w->world == nullptr || w->line == nullptr) {
+        error_set(err, "this runs outside ix: only an app of ix calls its core");
+        return status_failed;
     }
-    struct platform_caller_facts f;
-    struct lang_caller_facts facts = caller_facts(&f);
-    struct lang_mine mine = {0};
-    struct lang_world_error werr;
-    enum status s = lang_world_connect_caller(alloc_heap(), buf_str(&f.ix), &facts, &mine, &werr);
-    if (s == status_ok) {
-        *w = mine.world;
-        buf_put(name, buf_str(&mine.name));
-        mine.world = nullptr;
-        lang_mine_drop(&mine);
-    } else if (werr.kind == lang_world_error_closed && sproto_is(error_text(&werr.text), IN_NO_WORLD)) {
-        struct lang_world_error pc;
-        s = lang_world_connect(alloc_heap(), STR(SPROTO_PC_WORLD), &facts, w, &pc);
-        if (s == status_ok) {
-            buf_put(name, STR(SPROTO_PC_WORLD));
-        } else {
-            str why = error_text(&pc.text);
-            error_set(err, IN_NO_WORLD ", and the PC's world " SPROTO_PC_WORLD " can't be reached: %.*s", (int)why.len,
-                      why.ptr);
-        }
-    } else {
-        *err = werr.text;
+    const struct lang_app_caller *caller = lang_world_app_caller(w->world);
+    if (caller != nullptr && caller->has_pane) {
+        w->has_pane = true;
+        w->pane = caller->pane;
     }
-    platform_caller_facts_drop(&f);
-    return s;
+    return world_name_of(w->line, name, err);
 }
 
-// Has w start the owner, strip-owner serve, as a role of its own, ready once it says it serves.
-STATUS static enum status start_owner_in(struct lang_world *w, struct lang_role_instance **started, struct error *err) {
-    struct allocator *heap = alloc_heap();
-    struct lang_program program = {0};
-    lang_strs_push(heap, &program.argv, STR("strip-owner"));
-    lang_strs_push(heap, &program.argv, STR("serve"));
-    struct lang_role_start start = {.program = &program, .readiness = lang_role_readiness_told, .role = true};
-    struct lang_world_error werr;
-    enum status s = lang_world_role_start(w, &start, started, &werr);
-    lang_strs_drop(heap, &program.argv);
-    if (s != status_ok) {
-        str why = error_text(&werr.text);
-        error_set(err, "starting strip-owner: %.*s", (int)why.len, why.ptr);
+// Starts the app words[0] (its arguments after) as an app of ix's table, by a call; told: ready once it says so.
+STATUS static enum status app_start_in(const struct owner_world *w, const str *words, size_t count, bool told,
+                                       uint64_t *instance, struct error *err) {
+    struct sessions_call_app_start start = {
+        .words = words, .count = count, .told = told, .has_caller = w->has_pane, .caller = w->pane};
+    struct sessions_call_error werr;
+    if (sessions_call_app_start(w->line, &start, instance, &werr) != status_ok) {
+        *err = werr.error;
+        return status_failed;
     }
-    return s;
+    return status_ok;
+}
+
+// Starts the owner, strip-owner serve, as an app of its own, ready once it says it serves.
+STATUS static enum status start_owner_in(const struct owner_world *w, uint64_t *started, struct error *err) {
+    const str words[] = {STR("strip-owner"), STR("serve")};
+    struct error why;
+    if (app_start_in(w, words, 2, true, started, &why) != status_ok) {
+        str e = error_text(&why);
+        error_set(err, "starting strip-owner: %.*s", (int)e.len, e.ptr);
+        return status_failed;
+    }
+    return status_ok;
 }
 
 // What the waits told.
@@ -117,45 +96,17 @@ enum told_kind {
 
 struct told {
     enum told_kind kind;
-    struct lang_role_state *state; // TOLD_STATE's, the receiver's to free
+    // TOLD_STATE's: the copy up, or ended with its exit and how (from the C runtime's heap, the receiver's).
+    bool ready, ended;
+    int64_t exit;
+    struct buf how;
 };
 
 struct watch {
-    struct lang_world *world;
     struct lang_subscription *sub;
-    uint64_t instance;
+    struct sessions_call_app_waiting *waiting;
     struct platform_queue *told;
 };
-
-// Ends the hearing: the World's close ends it, or, on a borrowed World, its own.
-static void end_hearing(struct lang_world *world, bool borrowed, struct lang_subscription *sub) {
-    if (borrowed) {
-        lang_subscription_close(sub);
-    } else {
-        lang_world_close(world);
-    }
-}
-
-// Ends the waits on a World that isn't the caller's to close (the app's own, in the world's
-// process): the hearing closes alone, and a role wait still unanswered is answered by the copy's
-// end. The owner tells it is ready before it signals, so after its signal nothing is left waiting;
-// a copy that doesn't serve in time is ended (RoleStop), as the World's close ends it out of
-// process. Only when the world won't end it (a copy that is a process of its own) is the World
-// closed, the one way left to end the wait.
-static void end_waits_borrowed(struct watch *w, bool role_waiting) {
-    lang_subscription_close(w->sub);
-    if (!role_waiting) {
-        return;
-    }
-    struct lang_role_state *state = nullptr;
-    struct lang_world_error werr;
-    if (lang_world_role_stop(w->world, &(struct lang_role_stop){.instance = w->instance}, &state, &werr) ==
-        status_ok) {
-        lang_free(alloc_heap(), &lang_role_state_desc, state);
-    } else {
-        lang_world_close(w->world);
-    }
-}
 
 // Tells of the owner's signal, or of the world ending first.
 static void watch_signals(void *arg) {
@@ -174,31 +125,29 @@ static void watch_signals(void *arg) {
     (void)platform_queue_send(w->told, &t);
 }
 
-// Tells of the copy started saying it is ready, or ending.
+// Tells of the copy started saying it is ready, or ending: the app table's word, on a wait this app owns, which the
+// awaiting ends when it has decided (calls_wait.h).
 static void watch_role(void *arg) {
     struct watch *w = arg;
-    struct told t = {.kind = TOLD_STATE};
-    struct lang_world_error ignored;
-    if (lang_world_role_wait(w->world, &(struct lang_role_wait){.instance = w->instance}, &t.state, &ignored) ==
-        status_ok) {
-        if (!platform_queue_send(w->told, &t)) {
-            lang_free(alloc_heap(), &lang_role_state_desc, t.state);
+    struct sessions_call_app_state state = {0};
+    buf_init(&state.how, alloc_heap_runtime());
+    struct sessions_call_error ignored;
+    if (sessions_call_app_waiting_wait(w->waiting, &state, &ignored) == status_ok) {
+        struct told t = {.kind = TOLD_STATE, .ready = state.up && !state.ended, .ended = state.ended,
+                         .exit = state.exit, .how = state.how};
+        if (platform_queue_send(w->told, &t)) {
+            return;
         }
     }
+    buf_drop(&state.how);
 }
 
-// s with white space trimmed from both ends, as Rust's trim.
-static void put_trimmed(struct buf *out, str s) {
-    buf_put(out, sproto_trim(s));
-}
-
-STATUS static enum status await_in(struct lang_world *world, bool borrowed, str name, uint64_t within_ms,
-                                   struct error *err) {
+STATUS static enum status await_in(const struct owner_world *ow, str name, uint64_t within_ms, struct error *err) {
     struct allocator *heap = alloc_heap();
-    struct watch w = {.world = world};
+    struct watch w = {0};
     int32_t kinds[] = {lang_event_channel_signalled};
     struct lang_world_error werr;
-    if (lang_world_subscribe(world, &(struct lang_subscribe){.events = {kinds, 1}}, &w.sub, &werr) != status_ok) {
+    if (lang_world_subscribe(ow->world, &(struct lang_subscribe){.events = {kinds, 1}}, &w.sub, &werr) != status_ok) {
         str why = error_text(&werr.text);
         error_set(err, "waiting for strip-owner in the world %.*s: %.*s", (int)name.len, name.ptr, (int)why.len,
                   why.ptr);
@@ -207,18 +156,25 @@ STATUS static enum status await_in(struct lang_world *world, bool borrowed, str 
     // An owner that came to serve before the world took the subscription signalled already, so this
     // looks once now; one that hasn't will signal.
     if (sproto_owner_serves()) {
-        end_hearing(world, borrowed, w.sub);
+        lang_subscription_close(w.sub);
         lang_subscription_free(w.sub);
         return status_ok;
     }
-    struct lang_role_instance *started = nullptr;
-    if (start_owner_in(world, &started, err) != status_ok) {
-        end_hearing(world, borrowed, w.sub);
+    uint64_t instance = 0;
+    if (start_owner_in(ow, &instance, err) != status_ok) {
+        lang_subscription_close(w.sub);
         lang_subscription_free(w.sub);
         return status_failed;
     }
-    w.instance = started->id;
-    lang_free(heap, &lang_role_instance_desc, started);
+    struct sessions_call_error cerr;
+    if (sessions_call_app_waiting_new(ow->line, instance, false, &w.waiting, &cerr) != status_ok) {
+        str why = error_text(&cerr.error);
+        error_set(err, "waiting for strip-owner in the world %.*s: %.*s", (int)name.len, name.ptr, (int)why.len,
+                  why.ptr);
+        lang_subscription_close(w.sub);
+        lang_subscription_free(w.sub);
+        return status_failed;
+    }
     w.told = platform_queue_new(heap, sizeof(struct told));
     struct platform_thread *signals = nullptr;
     struct platform_thread *role = nullptr;
@@ -261,35 +217,29 @@ STATUS static enum status await_in(struct lang_world *world, bool borrowed, str 
             decided = true;
             break;
         case TOLD_STATE: {
-            // The copy started says it serves, or ended: with nothing wrong when another owner
-            // served before it could; otherwise its exit and the last of
-            // its output say why.
-            const struct lang_role_state *r = t.state;
+            // The copy started says it serves, or ended: with nothing wrong when another owner served before it
+            // could; otherwise its exit says why (an app prints to no output of its own).
             role_answered = true;
-            if (r->ready || (r->ended && r->exit == 0)) {
+            if (t.ready || (t.ended && t.exit == 0)) {
                 decided = true;
-            } else if (r->ended) {
-                struct buf output;
-                buf_init(&output, heap);
-                put_trimmed(&output, r->output);
-                error_set(err, "strip-owner ended as it started (%.*s, exit %lld): %.*s", (int)r->how.len, r->how.ptr,
-                          (long long)r->exit, (int)output.len, output.ptr);
-                buf_drop(&output);
+            } else if (t.ended) {
+                error_set(err, "strip-owner ended as it started (%.*s, exit %lld): its log says why", (int)t.how.len,
+                          t.how.ptr, (long long)t.exit);
                 s = status_failed;
                 decided = true;
             }
-            lang_free(heap, &lang_role_state_desc, t.state);
+            buf_drop(&t.how);
             break;
         }
         }
     }
-    // Closing the connection ends the subscription and the role's wait with it; a borrowed World
-    // is left open, and each wait is ended on its own.
-    if (borrowed) {
-        end_waits_borrowed(&w, role != nullptr && !role_answered && !signalled);
-    } else {
-        lang_world_close(world);
+    // The hearing closes, and the wait on the copy is ended by this app, which owns it. A copy that doesn't serve in
+    // time is asked to end, as before.
+    lang_subscription_close(w.sub);
+    if (role != nullptr && !role_answered && !signalled) {
+        (void)sessions_call_app_stop(ow->line, instance, &cerr);
     }
+    sessions_call_app_waiting_end(w.waiting);
     if (signals != nullptr) {
         platform_thread_join(signals);
     }
@@ -300,10 +250,11 @@ STATUS static enum status await_in(struct lang_world *world, bool borrowed, str 
     struct told left;
     while (platform_queue_try_recv(w.told, &left)) {
         if (left.kind == TOLD_STATE) {
-            lang_free(heap, &lang_role_state_desc, left.state);
+            buf_drop(&left.how);
         }
     }
     platform_queue_unref(w.told);
+    sessions_call_app_waiting_free(w.waiting);
     lang_subscription_free(w.sub);
     return s;
 }
@@ -311,91 +262,58 @@ STATUS static enum status await_in(struct lang_world *world, bool borrowed, str 
 STATUS enum status sproto_await_owner(uint64_t within_ms, struct error *err) {
     struct buf name;
     buf_init(&name, alloc_heap());
-    struct lang_world *w = nullptr;
-    bool borrowed = false;
+    struct owner_world w;
     struct error e;
-    enum status s = owner_world(&w, &borrowed, &name, &e);
+    enum status s = owner_world(&w, &name, &e);
     if (s != status_ok) {
         str why = error_text(&e);
         error_set(err,
                   "strip-owner isn't answering, and the world this runs in, which starts it, can't be reached: %.*s",
                   (int)why.len, why.ptr);
     } else {
-        s = await_in(w, borrowed, buf_str(&name), within_ms, err);
-        if (!borrowed) {
-            lang_world_free(w);
-        }
+        s = await_in(&w, buf_str(&name), within_ms, err);
     }
     buf_drop(&name);
     return s;
 }
 
 STATUS enum status sproto_start(struct error *err) {
-    struct lang_world *w = nullptr;
-    bool borrowed = false;
+    struct owner_world w;
     struct buf name;
     buf_init(&name, alloc_heap());
     struct error e;
-    enum status s = owner_world(&w, &borrowed, &name, &e);
+    enum status s = owner_world(&w, &name, &e);
     buf_drop(&name);
     if (s != status_ok) {
         str why = error_text(&e);
         error_set(err, "starting strip-owner: %.*s", (int)why.len, why.ptr);
         return s;
     }
-    struct lang_role_instance *started = nullptr;
-    s = start_owner_in(w, &started, err);
-    if (s == status_ok) {
-        lang_free(alloc_heap(), &lang_role_instance_desc, started);
-    }
-    if (!borrowed) {
-        lang_world_free(w);
-    }
-    return s;
-}
-
-// Has w start the app name with args, as role start -R does: in the one process, an app of the
-// world's table runs on a thread of its own (entry's record, ORD-684).
-STATUS static enum status role_start_in(struct lang_world *w, str name, const str *args, size_t count,
-                                        struct lang_world_error *werr) {
-    struct allocator *heap = alloc_heap();
-    struct lang_program program = {0};
-    lang_strs_push(heap, &program.argv, name);
-    for (size_t i = 0; i < count; i++) {
-        lang_strs_push(heap, &program.argv, args[i]);
-    }
-    struct lang_role_start start = {.program = &program, .role = true};
-    struct lang_role_instance *started = nullptr;
-    enum status s = lang_world_role_start(w, &start, &started, werr);
-    lang_strs_drop(heap, &program.argv);
-    if (s == status_ok) {
-        lang_free(heap, &lang_role_instance_desc, started);
-    }
-    return s;
+    uint64_t started = 0;
+    return start_owner_in(&w, &started, err);
 }
 
 STATUS enum status sproto_role_start(str name, const str *args, size_t count, struct error *err) {
-    struct lang_world_error werr;
-    enum status s;
-    struct lang_world *current = lang_world_current();
-    if (current != nullptr) {
-        // An app of the world in process asks through its own World.
-        s = role_start_in(current, name, args, count, &werr);
-    } else {
-        // A command typed outside the world (ix.md §4.2) dials the world it runs in.
-        struct platform_caller_facts f;
-        struct lang_caller_facts facts = caller_facts(&f);
-        struct lang_mine mine = {0};
-        s = lang_world_connect_caller(alloc_heap(), buf_str(&f.ix), &facts, &mine, &werr);
-        platform_caller_facts_drop(&f);
-        if (s == status_ok) {
-            s = role_start_in(mine.world, name, args, count, &werr);
-            lang_mine_drop(&mine);
+    struct owner_world w;
+    struct buf world;
+    buf_init(&world, alloc_heap());
+    struct error why;
+    enum status s = owner_world(&w, &world, &why);
+    buf_drop(&world);
+    if (s == status_ok) {
+        // An app of ix's table runs on a thread of its own in this process (entry's record, ORD-684).
+        str *words = ALLOC(alloc_heap(), str, count + 1);
+        words[0] = name;
+        for (size_t i = 0; i < count; i++) {
+            words[i + 1] = args[i];
         }
+        uint64_t started = 0;
+        s = app_start_in(&w, words, count + 1, false, &started, &why);
+        ALLOC_DROP(alloc_heap(), words, count + 1);
     }
     if (s != status_ok) {
-        str why = error_text(&werr.text);
-        error_set(err, "starting %.*s: %.*s", (int)name.len, name.ptr, (int)why.len, why.ptr);
+        str e = error_text(&why);
+        error_set(err, "starting %.*s: %.*s", (int)name.len, name.ptr, (int)e.len, e.ptr);
     }
     return s;
 }

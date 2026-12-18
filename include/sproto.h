@@ -759,23 +759,19 @@ void sproto_release_call(struct sproto_release *release);
 
 // The channel strip-owner serve signals in its world once it answers calls.
 #define SPROTO_OWNER_CHANNEL "strip-owner"
-// The PC's one world, which a thread with no World asks for the owner.
+// The PC's one world, which a thread with no World asked for the owner (strip-owner names it too).
 #define SPROTO_PC_WORLD "at"
 
-// Returns once strip-owner serves, having its world start it if none is running, or fails once
-// within_ms passes (0: as long as it takes). It is told, never asks again: it subscribes to the
-// world's signals, starts the owner, and waits for the owner's signal, or for the copy it started
-// to say it is ready or to end. An app in the world's own process asks on its run thread's World
-// (lang_world_current), which it never closes: a copy it started that
-// doesn't serve within_ms is ended (ORD-1004).
+// Returns once strip-owner serves, having ix start it if none is running, or fails once within_ms passes (0: as long
+// as it takes). It is told, never asks again: it subscribes to the world's signals, starts the owner by a call on the
+// core, and waits for the owner's signal, or for the app table's word that the copy it started is ready or ended (a
+// wait this app owns and ends: sessions/calls_wait.h). A copy that doesn't serve within_ms is asked to end. Only an
+// app of ix, on its run thread (its World and line), can: nothing outside ix dials in (ORD-1004).
 STATUS enum status sproto_await_owner(uint64_t within_ms, struct error *err);
-// Has the world this caller runs in (or the PC's world, for a caller in none) start the owner,
-// strip-owner serve, as a role of its own, and doesn't wait for it. An app in the world's own
-// process asks through its run thread's World (lang_world_current).
+// Has ix start the owner, strip-owner serve, as an app of its own, by a call, and doesn't wait for it.
 STATUS enum status sproto_start(struct error *err);
-// Has the world this caller is in start its app name with args (role start -R: in the one process,
-// an app of the table on a thread of its own), and doesn't wait for it. An app of the world asks
-// through its thread's World (lang_world_current); a command typed outside dials the world it runs in.
+// Has ix start its app name with args (an app of the table on a thread of its own), by a call on the core through
+// this run's line, and doesn't wait for it.
 STATUS enum status sproto_role_start(str name, const str *args, size_t count, struct error *err);
 
 

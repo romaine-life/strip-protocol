@@ -11,3 +11,5 @@ ix/platform
 # platform's headers name logline's levels in their log calls, so strip-protocol reads logline's
 # header through them.
 ix/logline
+# The owner started, waited on and stopped by calls on the core through the app's line (sessions/calls.h).
+ix/sessions
