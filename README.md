@@ -39,7 +39,8 @@ its API in [`include/sproto.h`](include/sproto.h). The Rust is in this repositor
   and says it is ready. A caller subscribes to the world's signals, has the world start
   `strip-owner serve` as a role (ready once told), and waits for the signal, or for the copy it
   started to be ready or to end (failing at once with that copy's exit and output), within its
-  call's own timeout (a wake's wait: as long as it takes).
+  call's own timeout (a wake's wait: as long as it takes, which ix/retry's wait with no limit
+  allows, ended by the world's end or the caller's World's end).
 - Restarts: an owner that stops answers the calls inside it first, a `wait` among them returning at
   once with the count it has (`sproto_local_end`), and `sproto_use_local(nullptr)` returns when the
   last is out. A call that comes meanwhile waits for the next owner. A hold and a wait for a wake are

@@ -26,6 +26,10 @@ struct kept {
     struct buf label; // a hold's
     struct buf text;  // a wake's, once answered
     struct sproto_world_end *caller_end;
+    // A wake's: told when it is answered or let go, and stopped when its caller's World ends, which
+    // is what can always end its wait, as long as it takes.
+    struct retry_ready *changed;
+    struct retry_stop *ended;
     bool wake;
     bool moving; // being put on or taken off an owner, under no lock
     bool let_go;
@@ -80,6 +84,35 @@ bool sproto_owner_serves(void) {
     return serves;
 }
 
+// ---- what ends a wait with no time limit
+
+// A stop the calling app's World ending stops (sproto_world_end_start): what can always end a wait
+// that is as long as it takes (ix/retry's retry_no_limit).
+struct caller_stop {
+    struct retry_stop *stop;
+    struct sproto_world_end *end;
+};
+
+static void caller_ended(void *context) {
+    retry_stop_now(context);
+}
+
+// false on a thread with no World, which has nothing to end such a wait.
+static bool caller_stop_start(struct caller_stop *c) {
+    c->stop = retry_stop_new();
+    c->end = sproto_world_end_start(caller_ended, c->stop);
+    if (c->end == nullptr) {
+        retry_stop_free(c->stop);
+        return false;
+    }
+    return true;
+}
+
+static void caller_stop_end(struct caller_stop *c) {
+    sproto_world_end_stop(c->end);
+    retry_stop_free(c->stop);
+}
+
 // ---- holds and wakes on the owner
 
 static bool kept_told(void *context, str text) {
@@ -90,6 +123,8 @@ static bool kept_told(void *context, str text) {
         buf_put(&k->text, text);
         k->answered = true;
         platform_cond_broadcast(&here_moved);
+        // under here_lock, which its waiter takes before letting k go
+        retry_ready_tell(k->changed);
     }
     here_give();
     return waits;
@@ -166,11 +201,18 @@ static void kept_take_off(struct kept *k) {
         kept_release(h, k->release);
         here_leave(h);
     }
+    if (k->changed != nullptr) {
+        retry_ready_tell(k->changed);
+    }
 }
 
 // Its caller's World ended: nobody is left to let it go.
 static void kept_caller_ended(void *context) {
-    kept_take_off(context);
+    struct kept *k = context;
+    if (k->ended != nullptr) {
+        retry_stop_now(k->ended);
+    }
+    kept_take_off(k);
 }
 
 static struct kept *kept_new(bool wake, str session, str label) {
@@ -182,6 +224,10 @@ static struct kept *kept_new(bool wake, str session, str label) {
     buf_init(&k->text, heap);
     buf_put(&k->session, session);
     buf_put(&k->label, label);
+    if (wake) {
+        k->changed = retry_ready_new();
+        k->ended = retry_stop_new();
+    }
     here_take();
     k->next = kept_list;
     kept_list = k;
@@ -196,6 +242,8 @@ static void kept_free(struct kept *k) {
     buf_drop(&k->text);
     buf_drop(&k->label);
     buf_drop(&k->session);
+    retry_stop_free(k->ended);
+    retry_ready_free(k->changed);
     ALLOC_DROP(alloc_heap(), k, 1);
 }
 
@@ -382,7 +430,7 @@ void sproto_go_duration(int64_t nanoseconds, struct buf *out) {
 // out leaves the thread to finish.
 struct asked {
     struct platform_mutex lock;
-    struct platform_cond done;
+    struct retry_ready *done; // told once it ended
     int refs;
     bool ended;
     enum status status;
@@ -405,7 +453,7 @@ static void asked_unref(struct asked *q) {
     }
     buf_drop(&q->params);
     buf_drop(&q->method);
-    platform_cond_finish(&q->done);
+    retry_ready_free(q->done);
     platform_mutex_finish(&q->lock);
     ALLOC_DROP(alloc_heap(), q, 1);
 }
@@ -423,29 +471,49 @@ static void asked_run(void *arg) {
     q->err = err;
     q->status = s;
     q->ended = true;
-    platform_cond_signal(&q->done);
     platform_mutex_unlock(&q->lock);
+    retry_ready_tell(q->done);
     asked_unref(q);
     here_leave(h);
 }
 
-// Waits for q's answer, at most timeout_ms when it isn't 0; false when the time ran out.
-static bool asked_wait(struct asked *q, uint64_t timeout_ms) {
-    uint64_t until = platform_timer_ms() + timeout_ms;
+static bool asked_ended(void *context) {
+    struct asked *q = context;
     platform_mutex_lock(&q->lock);
-    while (!q->ended) {
-        uint64_t now = platform_timer_ms();
-        if (timeout_ms == 0) {
-            platform_cond_wait(&q->done, &q->lock);
-        } else if (now >= until) {
-            break;
-        } else {
-            (void)platform_cond_wait_ms(&q->done, &q->lock, until - now);
-        }
-    }
     bool ended = q->ended;
     platform_mutex_unlock(&q->lock);
     return ended;
+}
+
+// Waits for q's answer to method, at most timeout_ms; 0 is as long as it takes, until the caller's World ends.
+STATUS static enum status asked_wait(struct asked *q, str method, uint64_t timeout_ms, struct error *err) {
+    struct error why;
+    if (timeout_ms != 0) {
+        if (retry_ready_wait(q->done, STR("strip-owner's answer"), timeout_ms, nullptr, asked_ended, q, &why) ==
+            status_ok) {
+            return status_ok;
+        }
+        struct buf d;
+        buf_init(&d, alloc_heap());
+        sproto_go_duration((int64_t)(timeout_ms * UINT64_C(1000000)), &d);
+        error_set(err, "strip-owner didn't answer %.*s within %.*s", (int)method.len, method.ptr, (int)d.len, d.ptr);
+        buf_drop(&d);
+        return status_failed;
+    }
+    struct caller_stop c;
+    if (!caller_stop_start(&c)) {
+        error_set(err, "strip-owner's answer to %.*s is waited for as long as it takes only by an app of ix, whose "
+                       "World's end can end the wait", (int)method.len, method.ptr);
+        return status_failed;
+    }
+    enum status s =
+        retry_ready_wait(q->done, STR("strip-owner's answer"), retry_no_limit, c.stop, asked_ended, q, &why);
+    if (s != status_ok) {
+        error_set(err, "the world ended while strip-owner's answer to %.*s was waited for", (int)method.len,
+                  method.ptr);
+    }
+    caller_stop_end(&c);
+    return s;
 }
 
 STATUS enum status sproto_call_json(uint64_t timeout_ms, str method, str params, struct buf *result,
@@ -458,7 +526,7 @@ STATUS enum status sproto_call_json(uint64_t timeout_ms, str method, str params,
     struct allocator *heap = alloc_heap();
     struct asked *q = ALLOC_ZEROED(heap, struct asked, 1);
     platform_mutex_init(&q->lock);
-    platform_cond_init(&q->done);
+    q->done = retry_ready_new();
     q->refs = 2;
     q->h = h;
     buf_init(&q->method, heap);
@@ -475,13 +543,8 @@ STATUS enum status sproto_call_json(uint64_t timeout_ms, str method, str params,
         here_leave(h);
     } else {
         platform_thread_detach(t);
-        if (!asked_wait(q, timeout_ms)) {
-            struct buf d;
-            buf_init(&d, heap);
-            sproto_go_duration((int64_t)(timeout_ms * UINT64_C(1000000)), &d);
-            error_set(err, "strip-owner didn't answer %.*s within %.*s", (int)method.len, method.ptr, (int)d.len,
-                      d.ptr);
-            buf_drop(&d);
+        if (asked_wait(q, method, timeout_ms, err) != status_ok) {
+            // err says why: its time ran out, or its World ended
         } else if (q->status != status_ok) {
             *err = q->err;
         } else {
@@ -533,12 +596,27 @@ STATUS enum status sproto_call(str method, str params, const struct decl_type *o
 
 // ---- holds and wakes
 
+// Whether a wake's wait is over: answered, or let go as its caller's World ended.
+static bool wake_came(void *context) {
+    struct kept *k = context;
+    here_take();
+    bool over = k->answered || k->let_go;
+    here_give();
+    return over;
+}
+
 STATUS enum status sproto_wait_wake(str session, struct buf *text, struct error *err) {
     if (session.len == 0) {
         error_set(err, "a wake needs a session");
         return status_failed;
     }
     struct kept *k = kept_new(true, session, STR(""));
+    if (k->caller_end == nullptr) {
+        // As long as it takes needs what can always end it: the caller's World ending.
+        error_set(err, "a wake is waited for only by an app of ix, whose World's end can end the wait");
+        kept_free(k);
+        return status_failed;
+    }
     struct here *h = nullptr;
     enum status s = reach(0, &h, err);
     if (s == status_ok) {
@@ -546,10 +624,9 @@ STATUS enum status sproto_wait_wake(str session, struct buf *text, struct error 
         kept_place(h, k);
         here_give();
         here_leave(h);
+        struct error why;
+        (void)retry_ready_wait(k->changed, STR("a wake"), retry_no_limit, k->ended, wake_came, k, &why);
         here_take();
-        while (!k->answered && !k->let_go) {
-            platform_cond_wait(&here_moved, &here_lock);
-        }
         if (!k->answered) {
             error_set(err, "the world ended while a wake was waited for");
             s = status_failed;

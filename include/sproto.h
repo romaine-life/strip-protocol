@@ -735,8 +735,9 @@ void sproto_go_duration(int64_t nanoseconds, struct buf *out);
 
 // Runs method on the owner with params (JSON; empty for none) and appends its answer's JSON to
 // result; *has_result says it answered. When no owner serves it waits for one to, at most
-// timeout_ms, and then for the answer at most timeout_ms (0: as long as it takes). A call whose time
-// runs out may still be done. A call inside an owner that stops is answered; one that comes after
+// timeout_ms, and then for the answer at most timeout_ms (0: as long as it takes, which only an app
+// of ix may wait, until its World ends: ix/retry's wait with no limit). A call whose time runs out
+// may still be done. A call inside an owner that stops is answered; one that comes after
 // waits for the next owner.
 STATUS enum status sproto_call_json(uint64_t timeout_ms, str method, str params, struct buf *result,
                                     bool *has_result, struct error *err);
@@ -748,7 +749,7 @@ STATUS enum status sproto_call_for(uint64_t timeout_ms, str method, str params, 
 STATUS enum status sproto_call(str method, str params, const struct decl_type *out_type, void *out,
                                struct allocator *a, struct error *err);
 // Waits for session's next wake, appended to text: "" when a newer hook took over. It lasts while
-// strip-owner restarts, and fails when the calling app's World ends.
+// strip-owner restarts, and fails when the calling app's World ends, or at once on a thread with no World.
 STATUS enum status sproto_wait_wake(str session, struct buf *text, struct error *err);
 // Holds session's window while the caller runs: until sproto_release_call(*release), or until the
 // calling app's World ends. An owner that comes back holds it again.
@@ -763,10 +764,11 @@ void sproto_release_call(struct sproto_release *release);
 #define SPROTO_PC_WORLD "at"
 
 // Returns once strip-owner serves, having ix start it if none is running, or fails once within_ms passes (0: as long
-// as it takes). It is told, never asks again: it subscribes to the world's signals, starts the owner by a call on the
-// core, and waits for the owner's signal, or for the app table's word that the copy it started is ready or ended (a
-// wait this app owns and ends: sessions/calls_wait.h). A copy that doesn't serve within_ms is asked to end. Only an
-// app of ix, on its run thread (its World and line), can: nothing outside ix dials in (ORD-1004).
+// as it takes, until the world ends). It is told, never asks again: it subscribes to the world's signals, starts
+// the owner by a call on the core, and waits for the owner's signal, or for the app table's word that the copy
+// it started is ready or ended (a wait this app owns and ends: sessions/calls_wait.h). A copy that doesn't serve
+// within_ms is asked to end. Only an app of ix, on its run thread (its World and line), can:
+// nothing outside ix dials in (ORD-1004).
 STATUS enum status sproto_await_owner(uint64_t within_ms, struct error *err);
 // Has ix start the owner, strip-owner serve, as an app of its own, by a call, and doesn't wait for it.
 STATUS enum status sproto_start(struct error *err);

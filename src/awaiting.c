@@ -87,42 +87,38 @@ STATUS static enum status start_owner_in(const struct owner_world *w, uint64_t *
     return status_ok;
 }
 
-// What the waits told.
-enum told_kind {
-    TOLD_SERVES,
-    TOLD_WORLD_ENDED,
-    TOLD_STATE,
-};
-
-struct told {
-    enum told_kind kind;
-    // TOLD_STATE's: the copy up, or ended with its exit and how (from the C runtime's heap, the receiver's).
+// What the watches were told, under lock; told is told of each change.
+struct watch {
+    struct lang_subscription *sub;
+    struct sessions_call_app_waiting *waiting;
+    struct retry_ready *told;
+    struct retry_stop *world_ended; // the world ending, which can always end a wait with no limit
+    struct platform_mutex lock;
+    bool serves;    // the owner's signal came
+    bool has_state; // the copy's state came, so its wait has returned
+    // The copy up, or ended with its exit and how (from the C runtime's heap, the watch's).
     bool ready, ended;
     int64_t exit;
     struct buf how;
 };
 
-struct watch {
-    struct lang_subscription *sub;
-    struct sessions_call_app_waiting *waiting;
-    struct platform_queue *told;
-};
-
-// Tells of the owner's signal, or of the world ending first.
+// Tells of the owner's signal, or stops the wait as the world ends first.
 static void watch_signals(void *arg) {
     struct watch *w = arg;
     struct lang_event *e = nullptr;
-    struct told t = {.kind = TOLD_WORLD_ENDED};
     while (lang_subscription_recv(w->sub, &e)) {
         const struct lang_channel_signalled *s = lang_event_get_channel_signalled(e);
         bool owner = s != nullptr && sproto_is(s->channel, SPROTO_OWNER_CHANNEL);
         lang_free(alloc_heap(), &lang_event_desc, e);
         if (owner) {
-            t.kind = TOLD_SERVES;
-            break;
+            platform_mutex_lock(&w->lock);
+            w->serves = true;
+            platform_mutex_unlock(&w->lock);
+            retry_ready_tell(w->told);
+            return;
         }
     }
-    (void)platform_queue_send(w->told, &t);
+    retry_stop_now(w->world_ended);
 }
 
 // Tells of the copy started saying it is ready, or ending: the app table's word, on a wait this app owns, which the
@@ -132,14 +128,27 @@ static void watch_role(void *arg) {
     struct sessions_call_app_state state = {0};
     buf_init(&state.how, alloc_heap_runtime());
     struct sessions_call_error ignored;
-    if (sessions_call_app_waiting_wait(w->waiting, &state, &ignored) == status_ok) {
-        struct told t = {.kind = TOLD_STATE, .ready = state.up && !state.ended, .ended = state.ended,
-                         .exit = state.exit, .how = state.how};
-        if (platform_queue_send(w->told, &t)) {
-            return;
-        }
+    if (sessions_call_app_waiting_wait(w->waiting, &state, &ignored) != status_ok) {
+        buf_drop(&state.how);
+        return;
     }
-    buf_drop(&state.how);
+    platform_mutex_lock(&w->lock);
+    w->has_state = true;
+    w->ready = state.up && !state.ended;
+    w->ended = state.ended;
+    w->exit = state.exit;
+    w->how = state.how;
+    platform_mutex_unlock(&w->lock);
+    retry_ready_tell(w->told);
+}
+
+// Whether it is decided: the owner serves, or the copy started is ready or ended.
+static bool decided(void *context) {
+    struct watch *w = context;
+    platform_mutex_lock(&w->lock);
+    bool d = w->serves || (w->has_state && (w->ready || w->ended));
+    platform_mutex_unlock(&w->lock);
+    return d;
 }
 
 STATUS static enum status await_in(const struct owner_world *ow, str name, uint64_t within_ms, struct error *err) {
@@ -175,68 +184,46 @@ STATUS static enum status await_in(const struct owner_world *ow, str name, uint6
         lang_subscription_free(w.sub);
         return status_failed;
     }
-    w.told = platform_queue_new(heap, sizeof(struct told));
+    w.told = retry_ready_new();
+    w.world_ended = retry_stop_new();
+    platform_mutex_init(&w.lock);
     struct platform_thread *signals = nullptr;
     struct platform_thread *role = nullptr;
     enum status s = platform_thread_start(watch_signals, &w, 0, "strip owner signals", &signals, err);
     if (s == status_ok) {
         s = platform_thread_start(watch_role, &w, 0, "strip owner role", &role, err);
     }
-    uint64_t until = within_ms == 0 ? 0 : platform_timer_ms() + within_ms;
-    bool decided = s != status_ok;
-    bool role_answered = false; // the copy's state came, so its wait has returned
-    bool signalled = false;     // the owner's signal came, after its readiness
-    while (!decided) {
-        struct told t = {0};
-        bool got;
-        if (until == 0) {
-            got = platform_queue_recv(w.told, &t);
-        } else {
-            uint64_t now = platform_timer_ms();
-            got = now < until ? platform_queue_recv_ms(w.told, &t, until - now) == platform_recv_got
-                              : platform_queue_try_recv(w.told, &t);
-        }
-        if (!got) {
+    if (s == status_ok) {
+        // Told, never asked again: 0 is as long as it takes, which the world's end can always end.
+        struct error why;
+        s = retry_ready_wait(w.told, STR("strip-owner"), within_ms != 0 ? within_ms : retry_no_limit, w.world_ended,
+                             decided, &w, &why);
+        platform_mutex_lock(&w.lock);
+        if (s != status_ok && retry_stopped(w.world_ended)) {
+            error_set(err, "the world %.*s ended while strip-owner was awaited", (int)name.len, name.ptr);
+        } else if (s != status_ok) {
             struct buf d;
             buf_init(&d, heap);
             sproto_go_duration((int64_t)(within_ms * UINT64_C(1000000)), &d);
             error_set(err, "strip-owner, started by the world %.*s, didn't start serving within %.*s", (int)name.len,
                       name.ptr, (int)d.len, d.ptr);
             buf_drop(&d);
-            s = status_failed;
-            break;
-        }
-        switch (t.kind) {
-        case TOLD_SERVES:
-            signalled = true;
-            decided = true;
-            break;
-        case TOLD_WORLD_ENDED:
-            error_set(err, "the world %.*s ended while strip-owner was awaited", (int)name.len, name.ptr);
-            s = status_failed;
-            decided = true;
-            break;
-        case TOLD_STATE: {
-            // The copy started says it serves, or ended: with nothing wrong when another owner served before it
+        } else if (!w.serves && w.ended && w.exit != 0) {
+            // The copy started ended as it started, with nothing wrong only when another owner served before it
             // could; otherwise its exit says why (an app prints to no output of its own).
-            role_answered = true;
-            if (t.ready || (t.ended && t.exit == 0)) {
-                decided = true;
-            } else if (t.ended) {
-                error_set(err, "strip-owner ended as it started (%.*s, exit %lld): its log says why", (int)t.how.len,
-                          t.how.ptr, (long long)t.exit);
-                s = status_failed;
-                decided = true;
-            }
-            buf_drop(&t.how);
-            break;
+            error_set(err, "strip-owner ended as it started (%.*s, exit %lld): its log says why", (int)w.how.len,
+                      w.how.ptr, (long long)w.exit);
+            s = status_failed;
         }
-        }
+        platform_mutex_unlock(&w.lock);
     }
     // The hearing closes, and the wait on the copy is ended by this app, which owns it. A copy that doesn't serve in
     // time is asked to end, as before.
     lang_subscription_close(w.sub);
-    if (role != nullptr && !role_answered && !signalled) {
+    platform_mutex_lock(&w.lock);
+    bool answered = w.has_state || w.serves;
+    platform_mutex_unlock(&w.lock);
+    if (role != nullptr && !answered) {
         (void)sessions_call_app_stop(ow->line, instance, &cerr);
     }
     sessions_call_app_waiting_end(w.waiting);
@@ -246,14 +233,12 @@ STATUS static enum status await_in(const struct owner_world *ow, str name, uint6
     if (role != nullptr) {
         platform_thread_join(role);
     }
-    platform_queue_close(w.told);
-    struct told left;
-    while (platform_queue_try_recv(w.told, &left)) {
-        if (left.kind == TOLD_STATE) {
-            buf_drop(&left.how);
-        }
+    if (w.has_state) {
+        buf_drop(&w.how);
     }
-    platform_queue_unref(w.told);
+    platform_mutex_finish(&w.lock);
+    retry_stop_free(w.world_ended);
+    retry_ready_free(w.told);
     sessions_call_app_waiting_free(w.waiting);
     lang_subscription_free(w.sub);
     return s;

@@ -5,6 +5,7 @@
 
 #include "../include/sproto.h"
 #include <platform.h>
+#include <retry.h>
 #include <stdio.h>
 #include <string.h>
 
