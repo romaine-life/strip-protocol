@@ -2,6 +2,7 @@
 // Rust's gostr.rs), and the tables the notices and posts are made of (notice.rs's add_row and
 // table).
 #include "internal.h"
+#include <base/utf8.h>
 
 bool sproto_is(str s, const char *literal) {
     return str_eq(s, str_from(literal));
@@ -44,45 +45,6 @@ str sproto_path_base(str p) {
     return str_slice(p, i, p.len - i);
 }
 
-// The character at s[*i] (UTF-8), *i moved past it; U+FFFD for a byte that starts none, which
-// moves one byte.
-static uint32_t next_rune(str s, size_t *i) {
-    unsigned char c = (unsigned char)s.ptr[*i];
-    size_t need = 0;
-    uint32_t r = 0;
-    if (c < 0x80) {
-        *i += 1;
-        return c;
-    }
-    if ((c & 0xE0) == 0xC0) {
-        need = 1;
-        r = c & 0x1Fu;
-    } else if ((c & 0xF0) == 0xE0) {
-        need = 2;
-        r = c & 0x0Fu;
-    } else if ((c & 0xF8) == 0xF0) {
-        need = 3;
-        r = c & 0x07u;
-    } else {
-        *i += 1;
-        return 0xFFFD;
-    }
-    if (*i + need >= s.len) {
-        *i += 1;
-        return 0xFFFD;
-    }
-    for (size_t k = 1; k <= need; k++) {
-        unsigned char d = (unsigned char)s.ptr[*i + k];
-        if ((d & 0xC0) != 0x80) {
-            *i += 1;
-            return 0xFFFD;
-        }
-        r = (r << 6) | (d & 0x3Fu);
-    }
-    *i += need + 1;
-    return r;
-}
-
 // Rust's char::is_whitespace: Unicode's White_Space.
 static bool is_space(uint32_t r) {
     return (r >= 0x09 && r <= 0x0D) || r == 0x20 || r == 0x85 || r == 0xA0 || r == 0x1680 ||
@@ -93,25 +55,21 @@ str sproto_trim(str s) {
     size_t start = 0;
     while (start < s.len) {
         size_t i = start;
-        if (!is_space(next_rune(s, &i))) {
+        if (!is_space(utf8_next(s, &i))) {
             break;
         }
         start = i;
     }
+    s = str_slice(s, start, s.len - start);
     size_t end = s.len;
-    while (end > start) {
-        // The last character's start: back over continuation bytes.
-        size_t from = end - 1;
-        while (from > start && ((unsigned char)s.ptr[from] & 0xC0) == 0x80) {
-            from--;
-        }
-        size_t i = from;
-        if (!is_space(next_rune(s, &i)) || i != end) {
+    while (end > 0) {
+        size_t width;
+        if (!is_space(utf8_decode_last(s, end, &width))) {
             break;
         }
-        end = from;
+        end -= width;
     }
-    return str_slice(s, start, end - start);
+    return str_slice(s, 0, end);
 }
 
 str sproto_first_line(str s) {
@@ -127,7 +85,7 @@ void sproto_one_line(str s, struct buf *out) {
     size_t i = 0;
     while (i < s.len) {
         size_t from = i;
-        uint32_t r = next_rune(s, &i);
+        uint32_t r = utf8_next(s, &i);
         if (r == '\r') {
             continue;
         }
@@ -145,19 +103,14 @@ void sproto_one_line(str s, struct buf *out) {
 }
 
 void sproto_cut_width(str s, size_t width, struct buf *out) {
-    size_t count = 0;
-    for (size_t i = 0; i < s.len;) {
-        (void)next_rune(s, &i);
-        count++;
-    }
-    if (count <= width) {
+    if (utf8_count(s) <= width) {
         buf_put(out, s);
         return;
     }
     size_t keep = width > 0 ? width - 1 : 0;
     size_t i = 0;
     for (size_t n = 0; n < keep && i < s.len; n++) {
-        (void)next_rune(s, &i);
+        (void)utf8_next(s, &i);
     }
     str head = str_slice(s, 0, i);
     while (head.len > 0 && head.ptr[head.len - 1] == ' ') {
@@ -222,9 +175,9 @@ void sproto_go_quote(str s, struct buf *out) {
     size_t i = 0;
     while (i < s.len) {
         size_t from = i;
-        uint32_t r = next_rune(s, &i);
+        uint32_t r = utf8_next(s, &i);
         unsigned char c = (unsigned char)s.ptr[from];
-        bool broken = r == 0xFFFD && !(i - from == 3 && str_eq(str_slice(s, from, 3), STR("\xEF\xBF\xBD")));
+        bool broken = r == UTF8_REPLACEMENT && i - from == 1;
         if (broken) {
             buf_format(out, "\\x%02x", c);
             continue;

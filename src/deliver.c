@@ -1,6 +1,7 @@
 // A PR handed over isn't finished when it merges: strip-owner follows it until it is delivered
 // (AHT-69). The Go's deliver.go, its words kept exactly.
 #include "internal.h"
+#include <base/dates.h>
 
 // template with each {n} replaced by args[n], appended to out: the Rust's format! strings, kept
 // whole so their words read as they did.
@@ -28,46 +29,13 @@ void sproto_step_key(str stage, str repo, struct buf *out) {
 
 // ---- when and how long
 
-// Days since 1970-01-01 to the civil date (Howard Hinnant's days_from_civil, inverted).
-static void civil(int64_t days, int64_t *year, int *month, int *day) {
-    days += 719468;
-    int64_t era = (days >= 0 ? days : days - 146096) / 146097;
-    int64_t doe = days - era * 146097;
-    int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    int64_t mp = (5 * doy + 2) / 153;
-    *day = (int)(doy - (153 * mp + 2) / 5 + 1);
-    *month = (int)(mp < 10 ? mp + 3 : mp - 9);
-    *year = yoe + era * 400 + (*month <= 2 ? 1 : 0);
-}
-
-static int64_t floor_div(int64_t a, int64_t b) {
-    int64_t q = a / b;
-    return (a % b != 0 && (a < 0) != (b < 0)) ? q - 1 : q;
-}
-
 void sproto_clock_at(int64_t at, struct sproto_clock now, struct buf *out) {
     int32_t (*offset)(int64_t) = now.offset != nullptr ? now.offset : platform_utc_offset;
-    int64_t local = at + offset(at);
-    int64_t here = now.now + offset(now.now);
-    int64_t day = floor_div(local, 86400);
-    int64_t today = floor_div(here, 86400);
-    int64_t second = local - day * 86400;
-    int hour = (int)(second / 3600);
-    int minute = (int)(second / 60 % 60);
-    int hour12 = hour % 12 == 0 ? 12 : hour % 12;
-    const char *half = hour < 12 ? "AM" : "PM";
-    if (day == today) {
-        buf_format(out, "%d:%02d %s", hour12, minute, half);
-        return;
-    }
-    static const char *const months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                                         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-    int64_t year;
-    int month;
-    int mday;
-    civil(day, &year, &month, &mday);
-    buf_format(out, "%s %d %d:%02d %s", months[month - 1], mday, hour12, minute, half);
+    struct date_moment when = {.unix = at, .offset = offset(at)};
+    struct date_wall day = date_wall_of(when);
+    struct date_wall today = date_wall_of((struct date_moment){.unix = now.now, .offset = offset(now.now)});
+    bool same_day = day.year == today.year && day.year_day == today.year_day;
+    date_format(out, when, same_day ? "3:04 PM" : "Jan 2 3:04 PM");
 }
 
 void sproto_took(int64_t seconds, struct buf *out) {

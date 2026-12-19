@@ -1,6 +1,7 @@
 // The records and their JSON (note.go, deliver.go, ciload.go, the requests), a note's names and
 // states, the timings a read adds, where the state lives, and an approval's check.
 #include "internal.h"
+#include <base/codec.h>
 
 // Every record reads as Go's encoding/json reads one: a missing field stays empty, and a null
 // leaves it empty.
@@ -36,90 +37,33 @@ DECL_DESCRIBE(sproto_ci_runner, SPROTO_CI_RUNNER, SPROTO_GO);
 DECL_DESCRIBE(sproto_ci_load, SPROTO_CI_LOAD, SPROTO_GO);
 DECL_DESCRIBE(sproto_approval_request, SPROTO_APPROVAL_REQUEST, SPROTO_GO);
 
-// ---- Go's []byte: standard base64 with padding
-
-static const char base64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+// ---- Go's []byte: standard base64 with padding (ix/base's)
 
 void sproto_bytes_encode(str bytes, struct buf *out) {
-    size_t i = 0;
-    for (; i + 3 <= bytes.len; i += 3) {
-        uint32_t v = ((uint32_t)(unsigned char)bytes.ptr[i] << 16) | ((uint32_t)(unsigned char)bytes.ptr[i + 1] << 8) |
-                     (unsigned char)bytes.ptr[i + 2];
-        buf_put_byte(out, base64[(v >> 18) & 63u]);
-        buf_put_byte(out, base64[(v >> 12) & 63u]);
-        buf_put_byte(out, base64[(v >> 6) & 63u]);
-        buf_put_byte(out, base64[v & 63u]);
-    }
-    size_t left = bytes.len - i;
-    if (left == 0) {
-        return;
-    }
-    uint32_t v = (uint32_t)(unsigned char)bytes.ptr[i] << 16;
-    if (left == 2) {
-        v |= (uint32_t)(unsigned char)bytes.ptr[i + 1] << 8;
-    }
-    buf_put_byte(out, base64[(v >> 18) & 63u]);
-    buf_put_byte(out, base64[(v >> 12) & 63u]);
-    buf_put_byte(out, left == 2 ? base64[(v >> 6) & 63u] : '=');
-    buf_put_byte(out, '=');
-}
-
-static int base64_value(char c) {
-    for (int i = 0; i < 64; i++) {
-        if (base64[i] == c) {
-            return i;
-        }
-    }
-    return -1;
+    base64_encode(out, base64_standard, bytes);
 }
 
 STATUS enum status sproto_bytes_decode(str text, struct buf *out, struct error *err) {
-    // Go's encoding/base64 skips line breaks; anything else outside the alphabet is illegal.
-    uint32_t v = 0;
-    int have = 0;
-    size_t pad = 0;
+    // Line breaks are passed over, as Go's encoding/base64 does.
+    if (base64_decode_lines(out, base64_standard, text)) {
+        return status_ok;
+    }
+    // Go's words: the first byte (line breaks not counted) that is no base64, else the end.
     size_t at = 0;
     for (size_t i = 0; i < text.len; i++) {
         char c = text.ptr[i];
         if (c == '\r' || c == '\n') {
             continue;
         }
-        if (c == '=') {
-            if (have < 2) {
-                error_set(err, "illegal base64 data at input byte %zu", at);
-                return status_failed;
-            }
-            pad++;
-            at++;
-            continue;
+        bool digit = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' ||
+                     c == '/' || c == '=';
+        if (!digit) {
+            break;
         }
-        int d = base64_value(c);
-        if (d < 0 || pad > 0) {
-            error_set(err, "illegal base64 data at input byte %zu", at);
-            return status_failed;
-        }
-        v = (v << 6) | (uint32_t)d;
-        have++;
         at++;
-        if (have == 4) {
-            buf_put_byte(out, (char)((v >> 16) & 0xFFu));
-            buf_put_byte(out, (char)((v >> 8) & 0xFFu));
-            buf_put_byte(out, (char)(v & 0xFFu));
-            v = 0;
-            have = 0;
-        }
     }
-    if (have == 1 || (have > 0 && (size_t)have + pad != 4) || (have == 0 && pad > 0)) {
-        error_set(err, "illegal base64 data at input byte %zu", at);
-        return status_failed;
-    }
-    if (have == 2) {
-        buf_put_byte(out, (char)((v >> 4) & 0xFFu));
-    } else if (have == 3) {
-        buf_put_byte(out, (char)((v >> 10) & 0xFFu));
-        buf_put_byte(out, (char)((v >> 2) & 0xFFu));
-    }
-    return status_ok;
+    error_set(err, "illegal base64 data at input byte %zu", at);
+    return status_failed;
 }
 
 // ---- a note's names and states

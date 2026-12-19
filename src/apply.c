@@ -1,6 +1,7 @@
 // Applying a job's event to the PR whose head it ran on (AGT-44), and the state an open PR's checks
 // give it. A job page is read through what Go's url.Parse makes of its path (the Rust's gourl).
 #include "internal.h"
+#include <base/codec.h>
 
 // ---- Go's url.Parse, as far as the path it gives (gourl.rs)
 
@@ -17,23 +18,6 @@ static bool is_digit(char c) {
 
 static bool is_alpha(char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-}
-
-static bool is_hex(char c) {
-    return is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-}
-
-static unsigned unhex(char c) {
-    if (is_digit(c)) {
-        return (unsigned)(c - '0');
-    }
-    if (c >= 'a' && c <= 'f') {
-        return (unsigned)(c - 'a' + 10);
-    }
-    if (c >= 'A' && c <= 'F') {
-        return (unsigned)(c - 'A' + 10);
-    }
-    return 0;
 }
 
 static bool one_of(char c, const char *set) {
@@ -55,15 +39,15 @@ static bool unescape(str s, enum url_mode mode, struct buf *out) {
     for (size_t i = 0; i < s.len;) {
         unsigned char c = (unsigned char)s.ptr[i];
         if (c == '%') {
-            if (i + 2 >= s.len || !is_hex(s.ptr[i + 1]) || !is_hex(s.ptr[i + 2])) {
+            if (i + 2 >= s.len || hex_digit_value(s.ptr[i + 1]) < 0 || hex_digit_value(s.ptr[i + 2]) < 0) {
                 return false;
             }
             bool percent25 = str_eq(str_slice(s, i, 3), STR("%25"));
-            if (mode == URL_HOST && unhex(s.ptr[i + 1]) < 8 && !percent25) {
+            if (mode == URL_HOST && hex_digit_value(s.ptr[i + 1]) < 8 && !percent25) {
                 return false;
             }
             if (mode == URL_ZONE) {
-                unsigned v = unhex(s.ptr[i + 1]) << 4 | unhex(s.ptr[i + 2]);
+                unsigned v = (unsigned)hex_digit_value(s.ptr[i + 1]) << 4 | (unsigned)hex_digit_value(s.ptr[i + 2]);
                 if (!percent25 && v != ' ' && !host_ok((unsigned char)v)) {
                     return false;
                 }
@@ -81,7 +65,7 @@ static bool unescape(str s, enum url_mode mode, struct buf *out) {
     }
     for (size_t i = 0; i < s.len;) {
         if (s.ptr[i] == '%') {
-            buf_put_byte(out, (char)(unhex(s.ptr[i + 1]) << 4 | unhex(s.ptr[i + 2])));
+            (void)hex_decode(out, str_slice(s, i + 1, 2)); // its two digits, checked above
             i += 3;
         } else {
             buf_put_byte(out, s.ptr[i]);
