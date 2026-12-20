@@ -118,26 +118,6 @@ struct sproto_timings {
     size_t cap;
 };
 
-// The workflow run and the job a pr-events message carries (FORGEJO-56). labels is none for Go's
-// nil slice, written as null.
-#define SPROTO_RUN_EVENT(X)                                                                                        \
-    X(i64, id, "id")                                                                                               \
-    X(i64, number, "number")                                                                                       \
-    X(string, workflow, "workflow")                                                                                \
-    X(string, event, "event")                                                                                      \
-    X(string, status, "status")                                                                                    \
-    X(string, url, "url")
-DECL_RECORD(sproto_run_event, SPROTO_RUN_EVENT);
-
-#define SPROTO_JOB_EVENT(X)                                                                                        \
-    X(i64, id, "id")                                                                                               \
-    X(i64, attempt, "attempt")                                                                                     \
-    X(string, name, "name")                                                                                        \
-    X(string, status, "status")                                                                                    \
-    X(opt(list(string)), labels, "labels")                                                                         \
-    X(string, url, "url")
-DECL_RECORD(sproto_job_event, SPROTO_JOB_EVENT);
-
 // ---- the requests strip-owner answers, as the JSON of a method's params
 
 // Names a conversation: id is the store's key, session what PRs link to.
@@ -163,8 +143,9 @@ DECL_RECORD(sproto_save_request, SPROTO_SAVE_REQUEST);
     X(i64, seconds, "Seconds")
 DECL_RECORD(sproto_wait_request, SPROTO_WAIT_REQUEST);
 
-// Where a repo's events stand, and whether anything is listening for them.
-#define SPROTO_MARK(X)                                                                                             \
+// Where a repo's events stand, and whether anything is listening for them: nothing is (Forgejo's events left with
+// strip-owner's ntfy door), so listening is always false. It is ix/pr's to read until ix/pr goes (SES-1020).
+#define SPROTO_MARK(X)                                                                                           \
     X(u64, seq, "Seq")                                                                                             \
     X(bool, listening, "Listening")
 DECL_RECORD(sproto_mark, SPROTO_MARK);
@@ -505,16 +486,13 @@ struct sproto_hide {
     void *context;
 };
 
-// The CI load as strip-owner keeps it; below.
-struct sproto_ci_load;
-
 // The post for one PR, n as the strip shows it and d its delivery, headed by sproto_hold_heading.
 void sproto_hold_post(const struct sproto_note *n, const struct sproto_delivery *d, struct sproto_usual usual,
                       struct sproto_hide hide, struct sproto_clock now, struct buf *out);
-// The same post under head, with ci the CI load kept, nullptr for none (AGT-75).
+// The same post under head.
 void sproto_headed_hold_post(str head, const struct sproto_note *n, const struct sproto_delivery *d,
-                             const struct sproto_ci_load *ci, struct sproto_usual usual, struct sproto_hide hide,
-                             struct sproto_clock now, struct buf *out);
+                             struct sproto_usual usual, struct sproto_hide hide, struct sproto_clock now,
+                             struct buf *out);
 // What is under way for the PR, in the words of its phase.
 void sproto_hold_heading(const struct sproto_note *n, struct buf *out);
 // A remote wait's heading in the held block (AGT-59).
@@ -535,11 +513,11 @@ void sproto_steps_to_come(const struct sproto_note *n, const struct sproto_deliv
                           const struct sproto_delivery *last_d, struct sproto_usual usual, struct allocator *a,
                           struct sproto_steps_to_come *out);
 
-// ---- the CI load (ciload.go and ciline.go)
+// ---- the CI load (ciload.go): the records ix/pr reads Forgejo's CI into, and what its read uses. Nothing in the
+// strip keeps or shows them now; they go with ix/pr's read (SES-1020).
 
 // One job Forgejo has waiting for a runner or running on one. repo is owner/name; status
-// "waiting" or "running"; seen when strip-owner first saw it waiting, 0 for a job only seen
-// running.
+// "waiting" or "running"; seen when it was first seen waiting, 0 for a job only seen running.
 #define SPROTO_CI_JOB(X)                                                                                           \
     X(i64, id, "id")                                                                                               \
     X(string, repo, "repo")                                                                                        \
@@ -559,7 +537,7 @@ DECL_RECORD(sproto_ci_job, SPROTO_CI_JOB);
     X(i64, since, "since", .flags = DECL_OMIT_EMPTY)
 DECL_RECORD(sproto_queued_pr, SPROTO_QUEUED_PR);
 
-// A Forgejo Actions runner as strip-owner last read it: idle, active or offline, and when it was
+// A Forgejo Actions runner as ix/pr last read it: idle, active or offline, and when it was
 // first read offline, 0 while it is up.
 #define SPROTO_CI_RUNNER(X)                                                                                        \
     X(string, name, "name")                                                                                        \
@@ -578,86 +556,14 @@ DECL_RECORD(sproto_ci_runner, SPROTO_CI_RUNNER);
     X(i64, runners_read, "runnersRead", .flags = DECL_OMIT_EMPTY)
 DECL_RECORD(sproto_ci_load, SPROTO_CI_LOAD);
 
-// Where a PR's waiting checks stand in Forgejo's line: the runners its first waiting job needs (as
-// sproto_platform_of names them), when it was seen waiting, the jobs handed out before it, the
-// jobs running that the same runners could take, when every runner able to take it was first read
-// offline (0 when one is up), and whether no runner has its labels.
-struct sproto_queue_place {
-    struct buf platform;
-    int64_t since;
-    int64_t ahead;
-    int64_t running;
-    int64_t offline;
-    bool no_runner;
-};
-
 // Whether a runner with labels is handed a job that runs on runs_on (a list(string)'s items).
 bool sproto_takes(const struct buf *labels, size_t label_count, const struct buf *runs_on, size_t runs_on_count);
-// Which runners a job runs on, by its runs-on labels, as Nelson sees them named; appended.
-void sproto_platform_of(const struct buf *runs_on, size_t count, struct buf *out);
-// The number of the run the job belongs to, read from its page, or 0.
-int64_t sproto_ci_job_run(const struct sproto_ci_job *j);
 
-// How many jobs run and wait; when the longest-waiting job was first seen waiting, 0 with none;
-// whether anything runs or waits; when the earliest job began waiting with nothing running on its
-// platform, 0 for none.
-void sproto_ci_load_count(const struct sproto_ci_load *l, int64_t *running, int64_t *waiting);
-int64_t sproto_ci_load_oldest_wait(const struct sproto_ci_load *l);
-bool sproto_ci_load_busy(const struct sproto_ci_load *l);
-int64_t sproto_ci_load_stalled(const struct sproto_ci_load *l);
-
-// Each of these makes *out, a new load (owning nothing yet, its lists from a), from l:
-// the reading read at now, jobs keeping the time they were first seen waiting and queued PRs
-// the place l knew, unless the read found one;
+// *out, a new load (owning nothing yet, its lists from a), from l: the reading read at now, jobs keeping the time
+// they were first seen waiting and queued PRs the place l knew, unless the read found one.
 void sproto_ci_load_next(const struct sproto_ci_load *l, int64_t now, const struct sproto_ci_job *jobs, size_t job_count,
                          const struct sproto_queued_pr *queue, size_t queue_count, struct allocator *a,
                          struct sproto_ci_load *out);
-// l with a job's event, sent at at, applied;
-void sproto_ci_load_with_job(const struct sproto_ci_load *l, str repo, const struct sproto_job_event *j, int64_t at,
-                             struct allocator *a, struct sproto_ci_load *out);
-// l with none of run number's jobs in repo;
-void sproto_ci_load_without_run(const struct sproto_ci_load *l, str repo, int64_t number, struct allocator *a,
-                                struct sproto_ci_load *out);
-// l with q in anvil's line, in its place; l with the PR at url out of the line;
-void sproto_ci_load_with_queued(const struct sproto_ci_load *l, const struct sproto_queued_pr *q, struct allocator *a,
-                                struct sproto_ci_load *out);
-void sproto_ci_load_without_queued(const struct sproto_ci_load *l, str url, struct allocator *a,
-                                   struct sproto_ci_load *out);
-// l with the runners read at now, each offline one keeping when it was first read offline.
-void sproto_ci_load_with_runners(const struct sproto_ci_load *l, int64_t now, const struct sproto_ci_runner *runners,
-                                 size_t count, struct allocator *a, struct sproto_ci_load *out);
-// The queued PRs l already knows the place of (since > 0): their url and since, into out (a's).
-struct sproto_known {
-    struct allocator *a;
-    struct sproto_known_pr {
-        struct buf url;
-        int64_t since;
-    } *items;
-    size_t len;
-    size_t cap;
-};
-void sproto_ci_load_known(const struct sproto_ci_load *l, struct allocator *a, struct sproto_known *out);
-void sproto_known_drop(struct sproto_known *k);
-// The line for the PR whose checks are checks; false when none of them waits for a runner. *out
-// is the caller's to drop (sproto_queue_place_drop).
-bool sproto_ci_load_place(const struct sproto_ci_load *l, const struct sproto_check *checks, size_t count,
-                          struct allocator *a, struct sproto_queue_place *out);
-void sproto_queue_place_drop(struct sproto_queue_place *p);
-// Where a PR's waiting checks stand, as the held post's line says it; appended to out.
-void sproto_place_line(const struct sproto_queue_place *p, struct sproto_clock now, struct buf *out);
-
-// ---- applying a job's event (AGT-44)
-
-// A job page's path with no host or attempt, which names one job of one run, appended to out;
-// nothing for what isn't a job's page (Go's regexp
-// ^(/[^/]+/[^/]+/actions/runs/\d+/jobs/\d+)(?:/attempt/\d+)?/?$ over the URL's path).
-void sproto_job_path(str page, struct buf *out);
-// Applies the job's event, sent at at, to n's check row of the same job page; whether one matched
-// (n is unchanged when none did).
-bool sproto_apply_job(struct sproto_note *n, const struct sproto_job_event *j, int64_t at);
-// The state and detail an open PR's checks give it (appended to state and detail), and whether it
-// is settled: none pending or failing. Whatever the detail said after its first " · " is kept.
-bool sproto_ci_state(const struct sproto_note *n, struct buf *state, struct buf *detail);
 
 // ---- the client: calls on strip-owner, which serves in this process
 

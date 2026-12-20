@@ -15,7 +15,7 @@ void sproto_hold_post(const struct sproto_note *n, const struct sproto_delivery 
     struct buf head;
     buf_init(&head, alloc_heap());
     sproto_hold_heading(n, &head);
-    sproto_headed_hold_post(buf_str(&head), n, d, nullptr, usual, hide, now, out);
+    sproto_headed_hold_post(buf_str(&head), n, d, usual, hide, now, out);
     buf_drop(&head);
 }
 
@@ -123,8 +123,8 @@ static int64_t first_started(const struct sproto_check *checks, size_t count) {
 }
 
 // The PR's steps so far, the one under way last, appended to rows.
-static void live_steps(const struct sproto_note *n, const struct sproto_delivery *d,
-                       const struct sproto_queue_place *place, struct sproto_usual usual, struct live_steps *rows) {
+static void live_steps(const struct sproto_note *n, const struct sproto_delivery *d, struct sproto_usual usual,
+                       struct live_steps *rows) {
     bool done = sproto_note_done(n);
     if (n->opened > 0) {
         live(rows, STR("opened"), STR(OPENED_KEY))->at = n->opened;
@@ -144,11 +144,6 @@ static void live_steps(const struct sproto_note *n, const struct sproto_delivery
         struct live_step *r = live(rows, STR("CI"), STR(SPROTO_STAGE_CI));
         r->at = first;
         r->since = first;
-        r->usual = n->usual_ci;
-    } else if (!done && place != nullptr) {
-        struct live_step *r = live(rows, STR("CI queued"), STR(SPROTO_STAGE_CI));
-        r->at = place->since;
-        r->since = place->since;
         r->usual = n->usual_ci;
     } else if (!done) {
         (void)live(rows, STR("CI"), STR(SPROTO_STAGE_CI));
@@ -403,8 +398,8 @@ static void checks_table(const struct sproto_note *n, struct sproto_hide hide, s
 }
 
 void sproto_headed_hold_post(str head, const struct sproto_note *n, const struct sproto_delivery *d,
-                             const struct sproto_ci_load *ci, struct sproto_usual usual, struct sproto_hide hide,
-                             struct sproto_clock now, struct buf *out) {
+                             struct sproto_usual usual, struct sproto_hide hide, struct sproto_clock now,
+                             struct buf *out) {
     struct allocator *heap = alloc_heap();
     struct buf b;
     buf_init(&b, heap);
@@ -413,17 +408,9 @@ void sproto_headed_hold_post(str head, const struct sproto_note *n, const struct
     buf_put(&b, STR("** \xC2\xB7 "));
     sproto_pr_link(n, &b);
     buf_put(&b, STR("\n\n"));
-    struct sproto_queue_place place = {0};
-    bool placed = false;
-    if (ci != nullptr && !sproto_note_done(n) &&
-        sproto_ci_load_place(ci, n->checks.items, n->checks.len, heap, &place)) {
-        sproto_place_line(&place, now, &b);
-        buf_put(&b, STR("\n\n"));
-        placed = true;
-    }
     buf_put(&b, STR("| step | at | took | usual |\n|---|---|---|---|\n"));
     struct live_steps rows = {0};
-    live_steps(n, d, placed ? &place : nullptr, usual, &rows);
+    live_steps(n, d, usual, &rows);
     for (size_t i = 0; i < n->to_come.len; i++) {
         live(&rows, buf_str(&n->to_come.items[i].step), STR(""))->usual = n->to_come.items[i].usual;
     }
@@ -462,9 +449,6 @@ void sproto_headed_hold_post(str head, const struct sproto_note *n, const struct
     }
     buf_put(out, text);
     buf_drop(&b);
-    if (placed) {
-        sproto_queue_place_drop(&place);
-    }
 }
 
 static bool has_key(const struct live_steps *have, str key) {
@@ -481,9 +465,9 @@ void sproto_steps_to_come(const struct sproto_note *n, const struct sproto_deliv
                           struct sproto_steps_to_come *out) {
     struct live_steps have = {0};
     (void)live(&have, STR(""), STR(OPENED_KEY));
-    live_steps(n, d, nullptr, usual, &have);
+    live_steps(n, d, usual, &have);
     struct live_steps steps = {0};
-    live_steps(last, last_d, nullptr, usual, &steps);
+    live_steps(last, last_d, usual, &steps);
     size_t from = 0;
     for (size_t i = 0; i < steps.len; i++) {
         if (has_key(&have, buf_str(&steps.items[i].key))) {
@@ -504,47 +488,4 @@ void sproto_steps_to_come(const struct sproto_note *n, const struct sproto_deliv
     }
     live_steps_drop(&steps);
     live_steps_drop(&have);
-}
-
-void sproto_place_line(const struct sproto_queue_place *p, struct sproto_clock now, struct buf *out) {
-    struct allocator *heap = alloc_heap();
-    struct buf ahead;
-    struct buf runner;
-    buf_init(&ahead, heap);
-    buf_init(&runner, heap);
-    if (p->ahead == 1) {
-        buf_put(&ahead, STR("1 job ahead"));
-    } else if (p->ahead > 1) {
-        buf_format(&ahead, "%lld jobs ahead", (long long)p->ahead);
-    } else {
-        buf_put(&ahead, STR("next in line"));
-    }
-    if (sproto_is(buf_str(&p->platform), "Any runner")) {
-        buf_put(&runner, STR("a runner"));
-    } else {
-        buf_put(&runner, STR("the "));
-        buf_put(&runner, buf_str(&p->platform));
-        buf_put(&runner, STR(" runner"));
-    }
-    str r = buf_str(&runner);
-    str a = buf_str(&ahead);
-    if (p->no_runner) {
-        buf_put(out, STR("No runner can take these checks: none has every label they run on."));
-    } else if (p->offline > 0) {
-        char first = r.ptr[0];
-        buf_put_byte(out, first >= 'a' && first <= 'z' ? (char)(first - 'a' + 'A') : first);
-        buf_put(out, str_slice(r, 1, r.len - 1));
-        buf_put(out, STR(" has been offline since "));
-        sproto_clock_at(p->offline, now, out);
-        buf_put(out, STR(": "));
-        buf_put(out, a);
-        buf_put_byte(out, '.');
-    } else if (p->running > 0) {
-        buf_format(out, "Waiting for %.*s: %.*s, %lld running.", (int)r.len, r.ptr, (int)a.len, a.ptr,
-                   (long long)p->running);
-    } else {
-        buf_format(out, "Waiting for %.*s: %.*s.", (int)r.len, r.ptr, (int)a.len, a.ptr);
-    }
-    buf_drop(&runner);
-    buf_drop(&ahead);
 }

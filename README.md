@@ -15,15 +15,17 @@ its API in [`include/sproto.h`](include/sproto.h). The Rust is in this repositor
 
 - The records and their JSON, through [ix/decl](https://forgejo.romaine.life/ix/decl):
   `sproto_note`, `sproto_target`, `sproto_delivery`, `sproto_timing`, the `SPROTO_CHECK_*`
-  states, `sproto_ci_job`/`sproto_ci_load`/`sproto_queued_pr`, the stages and steps, and every
+  states, the stages and steps, and every
   request (`sproto_wait_request`, `sproto_own_request`, `sproto_give_request`,
   `sproto_rerun_request`...). Each reads as Go's encoding/json read
-  it and writes as its omitempty tags said.
+  it and writes as its omitempty tags said. `sproto_ci_job`/`sproto_ci_load`/`sproto_queued_pr`/`sproto_ci_runner`,
+  `sproto_takes`, `sproto_ci_load_next` and `sproto_mark`'s `listening` are ix/pr's alone, which reads Forgejo's
+  CI into them: nothing in the strip keeps or shows them, and nothing listens for Forgejo's events. They go with
+  ix/pr (SES-1020).
 - Notices: `sproto_notice_*`, `sproto_code`, `sproto_with_claude`, `sproto_link`, the form every
   strip message takes. The post, what Nelson reads, is in strip-owner's own words: another
   program's words go in the Claude rows with `sproto_notice_said`, as do hashes, ids and
-  commands. The delivered post, the held post and the CI line are here in the same words, byte
-  for byte.
+  commands. The delivered post and the held post are here in the same words, byte for byte.
 - The client: `sproto_call` / `sproto_call_for` / `sproto_call_json`, `sproto_hold` for a live hold,
   `sproto_wait_wake` for a pr-wake hook's wait, `sproto_start` to have the world start strip-owner,
   `sproto_await_owner` to wait for it to serve, and `sproto_role_start` to have the caller's world
@@ -55,8 +57,8 @@ which only strip-owner needs, and tests.
 | `src/records.c` | The records' names and states (note.go), the timings, the state folder |
 | `src/notice.c`, `src/text.c` | Notices and markdown; Go's strings, paths and quoting |
 | `src/deliver.c` | Deliveries: each target's steps, the delivered post |
-| `src/holdpost.c`, `src/ciload.c` | The held post, its checks table and steps to come; the CI load and a PR's place in line |
-| `src/apply.c` | A job event applied to a PR's checks, a job page's path (Go's net/url) |
+| `src/holdpost.c` | The held post, its checks table and steps to come |
+| `src/ciload.c` | The CI load's records as ix/pr reads Forgejo's into them |
 | `src/client.c` | The owner serving here, calls on it, holds and wakes |
 | `src/awaiting.c` | The owner, awaited and started through the world (ix/language) |
 | `src/worldend.c` | An app hearing its World end |
@@ -87,10 +89,9 @@ decl_drop(&sproto_mark_decl, &m);
 | `Note::key`, `ref_`, `commit`, `done`, `releasing`, `running`, `phase`, `cell` | `sproto_note_key`, `_ref`, `_commit`, `_done`, `_releasing`, `_running`, `_phase`, `_cell` |
 | `Target::step`, `does`, `did`, `ahead`, `facts`, `installer` | `sproto_target_step`, `_does`, `_did`, `_ahead`, `_facts`, `_installer` |
 | `Delivery::open`, `doing`, `stage`, `now`, `now_key`, `post`, `carried` | `sproto_delivery_open`, `_doing`, `_stage`, `_now`, `_now_key`, `_post`, `_carried` |
-| `CILoad::next`, `with_job`, `without_run`, `with_queued`, `without_queued`, `with_runners`, `count`, `oldest_wait`, `busy`, `stalled`, `place` | `sproto_ci_load_` and the same name |
-| `hold_post`, `headed_hold_post`, `steps_to_come`, `place_line` | `sproto_hold_post`, `sproto_headed_hold_post`, `sproto_steps_to_come`, `sproto_place_line` |
+| `CILoad::next` | `sproto_ci_load_next` |
+| `hold_post`, `headed_hold_post`, `steps_to_come` | `sproto_hold_post`, `sproto_headed_hold_post`, `sproto_steps_to_come` |
 | `Notice`, `new_notice`, `row`, `claude`, `text`, `said` | `struct sproto_notice`, `sproto_notice_new`, `_row`, `_claude`, `_text`, `_said` |
-| `apply_job`, `job_path`, `ci_state` | `sproto_apply_job`, `sproto_job_path`, `sproto_ci_state` |
 | `clock_at`, `took` | `sproto_clock_at`, `sproto_took` |
 
 ## What differs from the Rust
@@ -101,11 +102,9 @@ decl_drop(&sproto_mark_decl, &m);
   process's image, parent and creation time by its id) is ix/platform's to give.
 - JSON is written as serde_json wrote it (Go's HTML escaping isn't kept), and keys match exactly,
   not case-insensitively as Go's did. Go's `[]byte` is its base64 text in the record.
-- Paths aren't cleaned as Go's `filepath.Join` cleaned them. A job page's URL path keeps the
-  bytes its escapes decode to, where the Rust made them UTF-8 lossily.
+- Paths aren't cleaned as Go's `filepath.Join` cleaned them.
 - No socket: the Rust and the Go dialled `owner.sock`, and asked again after a connection dropped.
   Here a call is never cut off under its caller, so nothing is asked twice.
-- `sproto_apply_job` changes the note it is given, where the Rust returned a new one.
 
 ## Testing
 
