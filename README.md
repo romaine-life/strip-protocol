@@ -5,32 +5,22 @@
 > `forgejo.romaine.life/ix/strip-protocol`; what they need comes second.
 
 The strip's protocol: what every program that talks to strip-owner shares. strip-owner holds
-the strip's records (which conversation owns which PR, each PR's state and delivery, each
-conversation's work packages). It is an app in ix's one process, as strip, work-item-management,
-claude-pane, the PR engine and the rest are, and they reach it with `sproto_call`, a call in the
-process: there is no socket or port.
+each conversation's saved strip, the account's readings and the lines waiting for a session; a
+conversation's pull requests are ix's own records (ix/pull-request), which the strip reads itself.
+strip-owner is an app in ix's one process, as strip and claude-pane are, and they reach it with
+`sproto_call`, a call in the process: there is no socket or port.
 
 In C (ported from Rust in ORD-129), the world component `ix/strip-protocol`, prefix `sproto_`,
 its API in [`include/sproto.h`](include/sproto.h). The Rust is in this repository's history.
 
 - The records and their JSON, through [ix/decl](https://forgejo.romaine.life/ix/decl):
-  `sproto_note`, `sproto_target`, `sproto_delivery`, `sproto_timing`, the `SPROTO_CHECK_*`
-  states, the stages and steps, and every
-  request (`sproto_wait_request`, `sproto_own_request`, `sproto_give_request`,
-  `sproto_rerun_request`...). Each reads as Go's encoding/json read
-  it and writes as its omitempty tags said. `sproto_ci_job`/`sproto_ci_load`/`sproto_queued_pr`/`sproto_ci_runner`,
-  `sproto_takes`, `sproto_ci_load_next` and `sproto_mark`'s `listening` are ix/pr's alone, which reads Forgejo's
-  CI into them: nothing in the strip keeps or shows them, and nothing listens for Forgejo's events. They go with
-  ix/pr (SES-1020).
-- Notices: `sproto_notice_*`, `sproto_code`, `sproto_with_claude`, `sproto_link`, the form every
-  strip message takes. The post, what Nelson reads, is in strip-owner's own words: another
-  program's words go in the Claude rows with `sproto_notice_said`, as do hashes, ids and
-  commands. The delivered post and the held post are here in the same words, byte for byte.
-- The client: `sproto_call` / `sproto_call_for` / `sproto_call_json`, `sproto_hold` for a live hold,
-  `sproto_wait_wake` for a pr-wake hook's wait, `sproto_start` to have the world start strip-owner,
-  `sproto_await_owner` to wait for it to serve, and `sproto_role_start` to have the caller's world
-  start an app (`role start -R`; in the one process an app asks through its thread's World, a command
-  typed outside dials its world).
+  `sproto_note` (one PR as the strip shows it), `sproto_check` and its `SPROTO_CHECK_*` states,
+  `sproto_conversation`, and every request (`sproto_conversation_ref`, `sproto_save_request`,
+  `sproto_account_reading`, `sproto_ask_request`). Each reads as Go's encoding/json read it and
+  writes as its omitempty tags said.
+- The client: `sproto_call` / `sproto_call_for` / `sproto_call_json`, `sproto_wait_wake` for a
+  pr-wake hook's wait, `sproto_start` to have the world start strip-owner, `sproto_await_owner` to
+  wait for it to serve, and `sproto_role_start` to have the caller's world start an app.
 - How a call reaches strip-owner: its serve registers its server with `sproto_use_local`, and a
   call finds it there. The method runs on a thread of strip-owner's own, in strip-owner's heap,
   while the caller waits; the answer is copied into the caller's. A caller whose time runs out
@@ -43,23 +33,19 @@ its API in [`include/sproto.h`](include/sproto.h). The Rust is in this repositor
   started to be ready or to end (failing at once with that copy's exit and output), within its
   call's own timeout (a wake's wait: as long as it takes, which ix/retry's wait with no limit
   allows, ended by the world's end or the caller's World's end).
-- Restarts: an owner that stops answers the calls inside it first, a `wait` among them returning at
-  once with the count it has (`sproto_local_end`), and `sproto_use_local(nullptr)` returns when the
-  last is out. A call that comes meanwhile waits for the next owner. A hold and a wait for a wake are
-  kept here, taken off the owner that goes and put on the one that comes, until their caller lets
-  them go or its World ends (`sproto_world_end_start`).
+- Restarts: an owner that stops answers the calls inside it first (`sproto_local_end`), and
+  `sproto_use_local(nullptr)` returns when the last is out. A call that comes meanwhile waits for
+  the next owner. A wait for a wake is kept here, taken off the owner that goes and put on the one
+  that comes, until its caller lets it go or its World ends (`sproto_world_end_start`).
 
-The SQLite store and the server are [strip-store](https://forgejo.romaine.life/ix/strip-store),
+The store and the server are [strip-store](https://forgejo.romaine.life/ix/strip-store),
 which only strip-owner needs, and tests.
 
 | File | What it is |
 | --- | --- |
-| `src/records.c` | The records' names and states (note.go), the timings, the state folder |
-| `src/notice.c`, `src/text.c` | Notices and markdown; Go's strings, paths and quoting |
-| `src/deliver.c` | Deliveries: each target's steps, the delivered post |
-| `src/holdpost.c` | The held post, its checks table and steps to come |
-| `src/ciload.c` | The CI load's records as ix/pr reads Forgejo's into them |
-| `src/client.c` | The owner serving here, calls on it, holds and wakes |
+| `src/records.c` | The records, a note's names and states (note.go), the state folder |
+| `src/text.c` | A literal compared, and a moment as the strip says it |
+| `src/client.c` | The owner serving here, calls on it, and wakes |
 | `src/awaiting.c` | The owner, awaited and started through the world (ix/language) |
 | `src/worldend.c` | An app hearing its World end |
 
@@ -68,31 +54,26 @@ which only strip-owner needs, and tests.
 Name `ix/strip-protocol` in a component's `uses`, and include `<sproto.h>`:
 
 ```c
-struct sproto_mark m = {0};
+struct sproto_account_reading r = {0};
 struct error err;
-if (sproto_call(STR("mark"), STR("\"ordos/pr\""), &sproto_mark_decl, &m, alloc_heap(), &err) != status_ok) {
+if (sproto_call(STR("account-reading"), STR("\"claude\""), &sproto_account_reading_decl, &r, alloc_heap(), &err) != status_ok) {
     // err says why
 }
-decl_drop(&sproto_mark_decl, &m);
+decl_drop(&sproto_account_reading_decl, &r);
 ```
 
 | Rust | C |
 | --- | --- |
 | `call`, `call_for`, `call_discard` | `sproto_call`, `sproto_call_for` (a null out_type lets the answer go) |
 | `call_json` | `sproto_call_json` |
-| `hold`, `Release` | `sproto_hold`, `sproto_release_call` |
+| `Release` | `sproto_release_call` |
 | `wait_wake` | `sproto_wait_wake` |
 | `await_owner`, `start`, `role_start`, `start_beside` | `sproto_await_owner`, `sproto_start`, `sproto_role_start` |
 | `use_local`, `Local` | `sproto_use_local`, `struct sproto_local` |
 | the test seams | `sproto_set_settings` |
 | `dir`, `base` | `sproto_dir`, `sproto_base` |
-| `Note::key`, `ref_`, `commit`, `done`, `releasing`, `running`, `phase`, `cell` | `sproto_note_key`, `_ref`, `_commit`, `_done`, `_releasing`, `_running`, `_phase`, `_cell` |
-| `Target::step`, `does`, `did`, `ahead`, `facts`, `installer` | `sproto_target_step`, `_does`, `_did`, `_ahead`, `_facts`, `_installer` |
-| `Delivery::open`, `doing`, `stage`, `now`, `now_key`, `post`, `carried` | `sproto_delivery_open`, `_doing`, `_stage`, `_now`, `_now_key`, `_post`, `_carried` |
-| `CILoad::next` | `sproto_ci_load_next` |
-| `hold_post`, `headed_hold_post`, `steps_to_come` | `sproto_hold_post`, `sproto_headed_hold_post`, `sproto_steps_to_come` |
-| `Notice`, `new_notice`, `row`, `claude`, `text`, `said` | `struct sproto_notice`, `sproto_notice_new`, `_row`, `_claude`, `_text`, `_said` |
-| `clock_at`, `took` | `sproto_clock_at`, `sproto_took` |
+| `Note::key`, `ref_`, `done` | `sproto_note_key`, `_ref`, `_done` |
+| `clock_at` | `sproto_clock_at` |
 
 ## What differs from the Rust
 

@@ -16,21 +16,19 @@ struct here {
     bool ending;              // no new call finds it
 };
 
-// A hold, or a wait for a session's wake: put on whichever owner serves, and on the next when that
-// one goes, until its caller lets it go. All but the strings is here_lock's.
+// A wait for a session's wake: put on whichever owner serves, and on the next when that one goes,
+// until its caller lets it go. All but the strings is here_lock's.
 struct kept {
     struct kept *next;
     struct here *on; // the owner it is on, and what takes it off
     struct sproto_release release;
     struct buf session;
-    struct buf label; // a hold's
-    struct buf text;  // a wake's, once answered
+    struct buf text; // once answered
     struct sproto_world_end *caller_end;
-    // A wake's: told when it is answered or let go, and stopped when its caller's World ends, which
-    // is what can always end its wait, as long as it takes.
+    // Told when it is answered or let go, and stopped when its caller's World ends, which is what can
+    // always end its wait, as long as it takes.
     struct retry_ready *changed;
     struct retry_stop *ended;
-    bool wake;
     bool moving; // being put on or taken off an owner, under no lock
     bool let_go;
     bool answered;
@@ -113,7 +111,7 @@ static void caller_stop_end(struct caller_stop *c) {
     retry_stop_free(c->stop);
 }
 
-// ---- holds and wakes on the owner
+// ---- wakes on the owner
 
 static bool kept_told(void *context, str text) {
     struct kept *k = context;
@@ -134,12 +132,9 @@ static struct sproto_release kept_ask(const struct here *h, struct kept *k) {
     struct platform_app *mine = platform_app_current();
     platform_app_enter(h->app);
     struct sproto_release r = {0};
-    if (k->wake && h->local.wake != nullptr) {
+    if (h->local.wake != nullptr) {
         r = h->local.wake(h->local.context, buf_str(&k->session),
                           &(struct sproto_wake_to){.told = kept_told, .context = k});
-    } else if (!k->wake && h->local.hold != nullptr) {
-        struct sproto_hold_request q = {.session = k->session, .label = k->label};
-        r = h->local.hold(h->local.context, &q);
     }
     platform_app_enter(mine);
     return r;
@@ -215,19 +210,14 @@ static void kept_caller_ended(void *context) {
     kept_take_off(k);
 }
 
-static struct kept *kept_new(bool wake, str session, str label) {
+static struct kept *kept_new(str session) {
     struct allocator *heap = alloc_heap();
     struct kept *k = ALLOC_ZEROED(heap, struct kept, 1);
-    k->wake = wake;
     buf_init(&k->session, heap);
-    buf_init(&k->label, heap);
     buf_init(&k->text, heap);
     buf_put(&k->session, session);
-    buf_put(&k->label, label);
-    if (wake) {
-        k->changed = retry_ready_new();
-        k->ended = retry_stop_new();
-    }
+    k->changed = retry_ready_new();
+    k->ended = retry_stop_new();
     here_take();
     k->next = kept_list;
     kept_list = k;
@@ -240,7 +230,6 @@ static void kept_free(struct kept *k) {
     sproto_world_end_stop(k->caller_end);
     kept_take_off(k);
     buf_drop(&k->text);
-    buf_drop(&k->label);
     buf_drop(&k->session);
     retry_stop_free(k->ended);
     retry_ready_free(k->changed);
@@ -265,7 +254,7 @@ void sproto_local_end(void) {
     here_leave(h);
 }
 
-// Takes the owner down: the holds and wakes off it, everything inside it finished.
+// Takes the owner down: the wakes off it, everything inside it finished.
 static void here_down(void) {
     sproto_local_end();
     here_take();
@@ -594,7 +583,7 @@ STATUS enum status sproto_call(str method, str params, const struct decl_type *o
     return sproto_call_for(SPROTO_CALL_TIMEOUT_MS, method, params, out_type, out, a, err);
 }
 
-// ---- holds and wakes
+// ---- wakes
 
 // Whether a wake's wait is over: answered, or let go as its caller's World ended.
 static bool wake_came(void *context) {
@@ -610,7 +599,7 @@ STATUS enum status sproto_wait_wake(str session, struct buf *text, struct error 
         error_set(err, "a wake needs a session");
         return status_failed;
     }
-    struct kept *k = kept_new(true, session, STR(""));
+    struct kept *k = kept_new(session);
     if (k->caller_end == nullptr) {
         // As long as it takes needs what can always end it: the caller's World ending.
         error_set(err, "a wake is waited for only by an app of ix, whose World's end can end the wait");
@@ -638,30 +627,6 @@ STATUS enum status sproto_wait_wake(str session, struct buf *text, struct error 
     }
     kept_free(k);
     return s;
-}
-
-static void hold_let_go(void *context) {
-    kept_free(context);
-}
-
-STATUS enum status sproto_hold(str session, str label, struct sproto_release *release, struct error *err) {
-    *release = (struct sproto_release){0};
-    if (session.len == 0 || label.len == 0) {
-        error_set(err, "a hold needs a session and a label");
-        return status_failed;
-    }
-    struct kept *k = kept_new(false, session, label);
-    struct here *h = nullptr;
-    if (reach(SPROTO_CALL_TIMEOUT_MS, &h, err) != status_ok) {
-        kept_free(k);
-        return status_failed;
-    }
-    here_take();
-    kept_place(h, k);
-    here_give();
-    here_leave(h);
-    *release = (struct sproto_release){.release = hold_let_go, .context = k};
-    return status_ok;
 }
 
 void sproto_release_call(struct sproto_release *release) {
