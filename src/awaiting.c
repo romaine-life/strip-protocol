@@ -62,11 +62,12 @@ STATUS static enum status owner_world(struct owner_world *w, struct buf *name, s
     return world_name_of(w->line, name, err);
 }
 
-// Starts the app words[0] (its arguments after) as an app of ix's table, by a call; told: ready once it says so.
-STATUS static enum status app_start_in(const struct owner_world *w, const str *words, size_t count, bool told,
+// Starts a run of an app of ix's table, typed (an AppRun: kb ix-names-concepts-not-words), by a call; told: ready
+// once it says so.
+STATUS static enum status app_start_in(const struct owner_world *w, const struct lang_app_run *run, bool told,
                                        uint64_t *instance, struct error *err) {
     struct sessions_call_app_start start = {
-        .words = words, .count = count, .told = told, .has_caller = w->has_pane, .caller = w->pane};
+        .run = run, .told = told, .has_caller = w->has_pane, .caller = w->pane};
     struct sessions_call_error werr;
     if (sessions_call_app_start(w->line, &start, instance, &werr) != status_ok) {
         *err = werr.error;
@@ -75,11 +76,12 @@ STATUS static enum status app_start_in(const struct owner_world *w, const str *w
     return status_ok;
 }
 
-// Starts the owner, strip-owner serve, as an app of its own, ready once it says it serves.
+// Starts the owner serving, a run of strip-owner's own started typed, ready once it says it serves.
 STATUS static enum status start_owner_in(const struct owner_world *w, uint64_t *started, struct error *err) {
-    const str words[] = {STR("strip-owner"), STR("serve")};
+    struct lang_app_run run = {0};
+    lang_app_run_set_strip_owner_serve(&run, &(struct lang_strip_owner_serve){});
     struct error why;
-    if (app_start_in(w, words, 2, true, started, &why) != status_ok) {
+    if (app_start_in(w, &run, true, started, &why) != status_ok) {
         str e = error_text(&why);
         error_set(err, "starting strip-owner: %.*s", (int)e.len, e.ptr);
         return status_failed;
@@ -262,23 +264,7 @@ STATUS enum status sproto_await_owner(uint64_t within_ms, struct error *err) {
     return s;
 }
 
-STATUS enum status sproto_start(struct error *err) {
-    struct owner_world w;
-    struct buf name;
-    buf_init(&name, alloc_heap());
-    struct error e;
-    enum status s = owner_world(&w, &name, &e);
-    buf_drop(&name);
-    if (s != status_ok) {
-        str why = error_text(&e);
-        error_set(err, "starting strip-owner: %.*s", (int)why.len, why.ptr);
-        return s;
-    }
-    uint64_t started = 0;
-    return start_owner_in(&w, &started, err);
-}
-
-STATUS enum status sproto_role_start(str name, const str *args, size_t count, struct error *err) {
+STATUS enum status sproto_app_start(const struct lang_app_run *run, struct error *err) {
     struct owner_world w;
     struct buf world;
     buf_init(&world, alloc_heap());
@@ -287,18 +273,12 @@ STATUS enum status sproto_role_start(str name, const str *args, size_t count, st
     buf_drop(&world);
     if (s == status_ok) {
         // An app of ix's table runs on a thread of its own in this process (entry's record, ORD-684).
-        str *words = ALLOC(alloc_heap(), str, count + 1);
-        words[0] = name;
-        for (size_t i = 0; i < count; i++) {
-            words[i + 1] = args[i];
-        }
         uint64_t started = 0;
-        s = app_start_in(&w, words, count + 1, false, &started, &why);
-        ALLOC_DROP(alloc_heap(), words, count + 1);
+        s = app_start_in(&w, run, false, &started, &why);
     }
     if (s != status_ok) {
         str e = error_text(&why);
-        error_set(err, "starting %.*s: %.*s", (int)name.len, name.ptr, (int)e.len, e.ptr);
+        error_set(err, "starting a run of an app of ix's: %.*s", (int)e.len, e.ptr);
     }
     return s;
 }

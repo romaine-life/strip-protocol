@@ -19,8 +19,8 @@ its API in [`include/sproto.h`](include/sproto.h). The Rust is in this repositor
   `sproto_account_reading`, `sproto_ask_request`). Each reads as Go's encoding/json read it and
   writes as its omitempty tags said.
 - The client: `sproto_call` / `sproto_call_for` / `sproto_call_json`, `sproto_wait_wake` for a
-  pr-wake hook's wait, `sproto_start` to have the world start strip-owner, `sproto_await_owner` to
-  wait for it to serve, and `sproto_role_start` to have the caller's world start an app.
+  pr-wake hook's wait, `sproto_await_owner` to have the world start strip-owner if none serves and
+  wait for it to serve, and `sproto_app_start` to have the caller's world start a run of an app, typed (an AppRun).
 - How a call reaches strip-owner: its serve registers its server with `sproto_use_local`, and a
   call finds it there. The method runs on a thread of strip-owner's own, in strip-owner's heap,
   while the caller waits; the answer is copied into the caller's. A caller whose time runs out
@@ -29,7 +29,7 @@ its API in [`include/sproto.h`](include/sproto.h). The Rust is in this repositor
   our pieces never poll each other (kb ordos-no-polling-between-our-pieces). strip-owner serve
   signals the channel `strip-owner` (`SPROTO_OWNER_CHANNEL`) in its world once it is registered,
   and says it is ready. A caller subscribes to the world's signals, has the world start
-  `strip-owner serve` as a role (ready once told), and waits for the signal, or for the copy it
+  strip-owner serving, a run of its own started typed (ready once told), and waits for the signal, or for the copy it
   started to be ready or to end (failing at once with that copy's exit and output), within its
   call's own timeout (a wake's wait: as long as it takes, which ix/retry's wait with no limit
   allows, ended by the world's end or the caller's World's end).
@@ -68,7 +68,7 @@ decl_drop(&sproto_account_reading_decl, &r);
 | `call_json` | `sproto_call_json` |
 | `Release` | `sproto_release_call` |
 | `wait_wake` | `sproto_wait_wake` |
-| `await_owner`, `start`, `role_start`, `start_beside` | `sproto_await_owner`, `sproto_start`, `sproto_role_start` |
+| `await_owner`, `start`, `role_start`, `start_beside` | `sproto_await_owner`, `sproto_app_start` |
 | `use_local`, `Local` | `sproto_use_local`, `struct sproto_local` |
 | the test seams | `sproto_set_settings` |
 | `dir`, `base` | `sproto_dir`, `sproto_base` |
@@ -79,7 +79,7 @@ decl_drop(&sproto_account_reading_decl, &r);
 
 - Not ported (ORD-166): finding a house program where at-update installed it (`find`,
   `find_in`, `look_path`, `listed_paths`); the caller has its world start it instead
-  (`sproto_role_start`). `Process` (a
+  (`sproto_app_start`). `Process` (a
   process's image, parent and creation time by its id) is ix/platform's to give.
 - JSON is written as serde_json wrote it (Go's HTML escaping isn't kept), and keys match exactly,
   not case-insensitively as Go's did. Go's `[]byte` is its base64 text in the record.

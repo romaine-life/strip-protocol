@@ -10,6 +10,7 @@
 #define SPROTO_H
 
 #include <base.h>
+#include <language.h>
 #include <decl.h>
 #include <stdint.h>
 
@@ -194,11 +195,10 @@ void sproto_release_call(struct sproto_release *release);
 // within_ms is asked to end. Only an app of ix, on its run thread (its World and line), can:
 // nothing outside ix dials in (ORD-1004).
 STATUS enum status sproto_await_owner(uint64_t within_ms, struct error *err);
-// Has ix start the owner, strip-owner serve, as an app of its own, by a call, and doesn't wait for it.
-STATUS enum status sproto_start(struct error *err);
-// Has ix start its app name with args (an app of the table on a thread of its own), by a call on the core through
-// this run's line, and doesn't wait for it.
-STATUS enum status sproto_role_start(str name, const str *args, size_t count, struct error *err);
+// Has ix start a run of an app of its table, typed (run, the caller's, an AppRun of the app's own: kb
+// ix-names-concepts-not-words), on a thread of its own, by a call on the core through this run's line, its caller
+// this app's pane, and doesn't wait for it.
+STATUS enum status sproto_app_start(const struct lang_app_run *run, struct error *err);
 
 
 // On an app's run thread: calls ended(context), on a thread of its own, once the app's World ends
