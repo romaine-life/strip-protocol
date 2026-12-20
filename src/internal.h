@@ -35,8 +35,6 @@ void sproto_plain(str s, struct buf *out);
 // The first n bytes of s, as Go's s[:n] gives them, or all of a shorter s; where the cut falls
 // inside a character, each of its bytes kept is a U+FFFD. Appended to out.
 void sproto_short(str s, size_t n, struct buf *out);
-// Go's %q of a string: quoted, with Go's escapes; appended to out.
-void sproto_go_quote(str s, struct buf *out);
 // Whether s and the zero-terminated literal are the same.
 bool sproto_is(str s, const char *literal);
 

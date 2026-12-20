@@ -17,7 +17,7 @@ its API in [`include/sproto.h`](include/sproto.h). The Rust is in this repositor
   `sproto_note`, `sproto_target`, `sproto_delivery`, `sproto_timing`, the `SPROTO_CHECK_*`
   states, `sproto_ci_job`/`sproto_ci_load`/`sproto_queued_pr`, the stages and steps, and every
   request (`sproto_wait_request`, `sproto_own_request`, `sproto_give_request`,
-  `sproto_approval_request`, `sproto_rerun_request`...). Each reads as Go's encoding/json read
+  `sproto_rerun_request`...). Each reads as Go's encoding/json read
   it and writes as its omitempty tags said.
 - Notices: `sproto_notice_*`, `sproto_code`, `sproto_with_claude`, `sproto_link`, the form every
   strip message takes. The post, what Nelson reads, is in strip-owner's own words: another

@@ -164,60 +164,6 @@ void sproto_short(str s, size_t n, struct buf *out) {
     }
 }
 
-void sproto_go_quote(str s, struct buf *out) {
-    buf_put_byte(out, '"');
-    size_t i = 0;
-    while (i < s.len) {
-        size_t from = i;
-        uint32_t r = utf8_next(s, &i);
-        unsigned char c = (unsigned char)s.ptr[from];
-        bool broken = r == UTF8_REPLACEMENT && i - from == 1;
-        if (broken) {
-            buf_format(out, "\\x%02x", c);
-            continue;
-        }
-        switch (r) {
-        case '"':
-            buf_put(out, STR("\\\""));
-            continue;
-        case '\\':
-            buf_put(out, STR("\\\\"));
-            continue;
-        case '\a':
-            buf_put(out, STR("\\a"));
-            continue;
-        case '\b':
-            buf_put(out, STR("\\b"));
-            continue;
-        case '\f':
-            buf_put(out, STR("\\f"));
-            continue;
-        case '\n':
-            buf_put(out, STR("\\n"));
-            continue;
-        case '\r':
-            buf_put(out, STR("\\r"));
-            continue;
-        case '\t':
-            buf_put(out, STR("\\t"));
-            continue;
-        case '\v':
-            buf_put(out, STR("\\v"));
-            continue;
-        default:
-            break;
-        }
-        if (r < 0x20 || r == 0x7F) {
-            buf_format(out, "\\x%02x", (unsigned)r);
-        } else if (r >= 0x80 && r < 0xA0) {
-            buf_format(out, "\\u%04x", (unsigned)r);
-        } else {
-            buf_put(out, str_slice(s, from, i - from));
-        }
-    }
-    buf_put_byte(out, '"');
-}
-
 void sproto_json_string(str s, struct buf *out) {
     struct decl_json_writer w;
     decl_json_writer_init(&w, out, decl_json_compact);

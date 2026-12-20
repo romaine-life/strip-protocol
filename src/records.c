@@ -1,5 +1,5 @@
 // The records and their JSON (note.go, deliver.go, ciload.go, the requests), a note's names and
-// states, the timings a read adds, where the state lives, and an approval's check.
+// states, the timings a read adds and where the state lives.
 #include "internal.h"
 #include <base/codec.h>
 
@@ -35,7 +35,6 @@ DECL_DESCRIBE(sproto_ci_job, SPROTO_CI_JOB, SPROTO_GO);
 DECL_DESCRIBE(sproto_queued_pr, SPROTO_QUEUED_PR, SPROTO_GO);
 DECL_DESCRIBE(sproto_ci_runner, SPROTO_CI_RUNNER, SPROTO_GO);
 DECL_DESCRIBE(sproto_ci_load, SPROTO_CI_LOAD, SPROTO_GO);
-DECL_DESCRIBE(sproto_approval_request, SPROTO_APPROVAL_REQUEST, SPROTO_GO);
 
 // ---- Go's []byte: standard base64 with padding (ix/base's)
 
@@ -250,51 +249,4 @@ void sproto_dir(struct buf *out) {
     sproto_base(&base);
     platform_path_join(out, buf_str(&base), STR("strip-owner"));
     buf_drop(&base);
-}
-
-// ---- approvals
-
-// The longest reason a session may give, which the approver reads.
-#define APPROVAL_REASON_MOST 500u
-
-STATUS enum status sproto_approval_check(const struct sproto_approval_request *r, struct error *err) {
-    str kind = buf_str(&r->kind);
-    if (r->session.len == 0) {
-        error_set(err, "an approval is a session's: run it in a Claude or Codex conversation");
-        return status_failed;
-    }
-    if (sproto_is(kind, SPROTO_APPROVAL_BREAK_GLASS)) {
-        error_set(err, "%s", SPROTO_BREAK_GLASS_REFUSED);
-        return status_failed;
-    }
-    bool scoped = sproto_is(kind, SPROTO_APPROVAL_SCOPED);
-    if (!scoped && !sproto_is(kind, SPROTO_APPROVAL_AZURE)) {
-        struct buf q;
-        buf_init(&q, alloc_heap());
-        sproto_go_quote(kind, &q);
-        error_set(err, "--kind is %s, %s, not %.*s", SPROTO_APPROVAL_SCOPED, SPROTO_APPROVAL_AZURE, (int)q.len, q.ptr);
-        buf_drop(&q);
-        return status_failed;
-    }
-    if (scoped && sproto_trim(buf_str(&r->scope)).len == 0) {
-        error_set(err, "--kind scoped takes --scope, the scope owner-guard's refusal names (\"ssh upstairspc\")");
-        return status_failed;
-    }
-    if (!scoped && r->scope.len > 0) {
-        error_set(err, "--scope goes with --kind scoped alone");
-        return status_failed;
-    }
-    if (sproto_trim(buf_str(&r->reason)).len == 0) {
-        error_set(err, "--reason says what the grant is for, shown to Nelson");
-        return status_failed;
-    }
-    if (r->reason.len > APPROVAL_REASON_MOST) {
-        error_set(err, "--reason is %zu bytes; keep it under %u", r->reason.len, APPROVAL_REASON_MOST);
-        return status_failed;
-    }
-    if (r->minutes < 0 || r->minutes > 480) {
-        error_set(err, "--minutes is 15 to 480, not %lld", (long long)r->minutes);
-        return status_failed;
-    }
-    return status_ok;
 }

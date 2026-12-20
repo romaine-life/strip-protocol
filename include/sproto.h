@@ -659,30 +659,6 @@ bool sproto_apply_job(struct sproto_note *n, const struct sproto_job_event *j, i
 // is settled: none pending or failing. Whatever the detail said after its first " · " is kept.
 bool sproto_ci_state(const struct sproto_note *n, struct buf *state, struct buf *detail);
 
-// ---- approvals (strip-owner approval)
-
-#define SPROTO_APPROVAL_BREAK_GLASS "break-glass"
-#define SPROTO_APPROVAL_AZURE "azure-access"
-// A scoped grant (ATC-293): past owner-guard for one group of service clients and, for most, one
-// target.
-#define SPROTO_APPROVAL_SCOPED "scoped"
-// What a session asking for break-glass hears.
-#define SPROTO_BREAK_GLASS_REFUSED                                                                                 \
-    "break-glass is Nelson's to give; ask for the scope owner-guard's refusal names: --kind scoped --scope ..."
-
-// The session asking, the kind of grant, its scope for a scoped one, why, and for how long; 0
-// minutes is romaine-auth's default.
-#define SPROTO_APPROVAL_REQUEST(X)                                                                                 \
-    X(string, session, "session")                                                                                  \
-    X(string, kind, "kind")                                                                                        \
-    X(string, scope, "scope", .flags = DECL_OMIT_EMPTY)                                                            \
-    X(string, reason, "reason")                                                                                    \
-    X(i64, minutes, "minutes", .flags = DECL_OMIT_EMPTY)
-DECL_RECORD(sproto_approval_request, SPROTO_APPROVAL_REQUEST);
-
-// What is wrong with the request, in err; status_ok for nothing.
-STATUS enum status sproto_approval_check(const struct sproto_approval_request *r, struct error *err);
-
 // ---- the client: calls on strip-owner, which serves in this process
 
 // How long a call waits for an owner, and then for its answer.
