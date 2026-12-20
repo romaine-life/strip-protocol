@@ -45,17 +45,11 @@ str sproto_path_base(str p) {
     return str_slice(p, i, p.len - i);
 }
 
-// Rust's char::is_whitespace: Unicode's White_Space.
-static bool is_space(uint32_t r) {
-    return (r >= 0x09 && r <= 0x0D) || r == 0x20 || r == 0x85 || r == 0xA0 || r == 0x1680 ||
-           (r >= 0x2000 && r <= 0x200A) || r == 0x2028 || r == 0x2029 || r == 0x202F || r == 0x205F || r == 0x3000;
-}
-
 str sproto_trim(str s) {
     size_t start = 0;
     while (start < s.len) {
         size_t i = start;
-        if (!is_space(utf8_next(s, &i))) {
+        if (!utf8_is_space(utf8_next(s, &i))) {
             break;
         }
         start = i;
@@ -64,7 +58,7 @@ str sproto_trim(str s) {
     size_t end = s.len;
     while (end > 0) {
         size_t width;
-        if (!is_space(utf8_decode_last(s, end, &width))) {
+        if (!utf8_is_space(utf8_decode_last(s, end, &width))) {
             break;
         }
         end -= width;
@@ -89,7 +83,7 @@ void sproto_one_line(str s, struct buf *out) {
         if (r == '\r') {
             continue;
         }
-        if (is_space(r)) {
+        if (utf8_is_space(r)) {
             word = false;
             continue;
         }
