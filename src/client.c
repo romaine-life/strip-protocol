@@ -37,6 +37,8 @@ struct kept {
 static struct platform_mutex here_lock = PLATFORM_MUTEX_INIT;
 static struct platform_cond here_moved; // made by its first use (here_take)
 static bool here_ready;
+static struct retry_ready *here_came; // told as an owner comes to serve; made with here_moved, the process's
+static bool none_came;                // a wait with no World ran out, and no owner has served since
 static struct here *here;
 static struct kept *kept_list;
 static struct sproto_settings settings;
@@ -45,6 +47,7 @@ static void here_take(void) {
     platform_mutex_lock(&here_lock);
     if (!here_ready) {
         platform_cond_init(&here_moved);
+        here_came = retry_ready_new_on(alloc_process());
         here_ready = true;
     }
 }
@@ -293,6 +296,8 @@ void sproto_use_local(const struct sproto_local *local) {
     *h = (struct here){.local = *local, .app = platform_app_current(), .inside = 1};
     here_take();
     here = h;
+    none_came = false;
+    retry_ready_tell(here_came);
     for (struct kept *k = kept_list; k != nullptr && !h->ending;) {
         if (kept_unplaced(k)) {
             kept_place(h, k);
@@ -311,8 +316,35 @@ void sproto_set_settings(const struct sproto_settings *s) {
     here_give();
 }
 
+// The longest a caller with no World waits for an owner: one that is starting, or coming back, takes milliseconds.
+enum : uint64_t { AWAY_MOST_MS = 5000 };
+
+static bool owner_came(void *context) {
+    (void)context;
+    return sproto_owner_serves();
+}
+
+// Waits for an owner to serve, on a thread that has no World to start one with (claude-harness's host, a hook): the
+// world starts it as the world starts, and a restart brings the next. Once one wait has run out, the calls after it
+// look once, so a run of them doesn't wait again and again for an owner nobody starts.
+STATUS static enum status await_here(uint64_t within_ms, struct error *err) {
+    here_take();
+    struct retry_ready *came = here_came;
+    uint64_t ms = none_came ? 0 : within_ms != 0 && within_ms < AWAY_MOST_MS ? within_ms : AWAY_MOST_MS;
+    here_give();
+    struct error why;
+    if (retry_ready_wait(came, STR("strip-owner"), ms, nullptr, owner_came, nullptr, &why) == status_ok) {
+        return status_ok;
+    }
+    here_take();
+    none_came = here == nullptr || here->ending;
+    here_give();
+    error_set(err, "strip-owner isn't serving in this ix, and this thread has no World to start it with");
+    return status_failed;
+}
+
 // The owner, entered. When none serves, waits for one to, up to within_ms (0: as long as it takes):
-// the world starts it, and says when it is up.
+// the world starts it, and says when it is up. A thread with no World waits for one to come (await_here).
 STATUS static enum status reach(uint64_t within_ms, struct here **out, struct error *err) {
     *out = here_enter();
     if (*out != nullptr) {
@@ -321,7 +353,8 @@ STATUS static enum status reach(uint64_t within_ms, struct here **out, struct er
     here_take();
     enum status (*await_owner)(uint64_t within_ms, struct error *err) = settings.await_owner;
     here_give();
-    if ((await_owner != nullptr ? await_owner : sproto_await_owner)(within_ms, err) != status_ok) {
+    if (await_owner == nullptr) await_owner = lang_world_current() != nullptr ? sproto_await_owner : await_here;
+    if (await_owner(within_ms, err) != status_ok) {
         return status_failed;
     }
     *out = here_enter();

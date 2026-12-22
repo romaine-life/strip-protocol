@@ -32,7 +32,8 @@ its API in [`include/sproto.h`](include/sproto.h). The Rust is in this repositor
   strip-owner serving, a run of its own started typed (ready once told), and waits for the signal, or for the copy it
   started to be ready or to end (failing at once with that copy's exit and output), within its
   call's own timeout (a wake's wait: as long as it takes, which ix/retry's wait with no limit
-  allows, ended by the world's end or the caller's World's end).
+  allows, ended by the world's end or the caller's World's end). A thread with no World, as claude-harness's
+  host's and a hook's, can start none: it waits up to 5 s for one to come to serve, and then says none does.
 - Restarts: an owner that stops answers the calls inside it first (`sproto_local_end`), and
   `sproto_use_local(nullptr)` returns when the last is out. A call that comes meanwhile waits for
   the next owner. A wait for a wake is kept here, taken off the owner that goes and put on the one
