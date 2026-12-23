@@ -4,6 +4,7 @@
 // owner's heap, while its caller waits: so a caller whose time runs out leaves it to finish, and
 // its answer is copied into the caller's heap.
 #include "internal.h"
+#include "platform/heap.h"
 
 // ---- what answers in this process
 
