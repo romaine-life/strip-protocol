@@ -1,5 +1,6 @@
 // The few words the records rest on: a literal compared, and a moment said as the strip says it.
 #include "internal.h"
+#include "platform/system.h"
 #include <base/dates.h>
 
 bool sproto_is(str s, const char *literal) {

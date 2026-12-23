@@ -1,5 +1,7 @@
 // The records and their JSON, a note's names and states, and where the state lives.
 #include "internal.h"
+#include "platform/file.h"
+#include "platform/system.h"
 #include <base/codec.h>
 
 // Every record reads as Go's encoding/json reads one: a missing field stays empty, and a null
