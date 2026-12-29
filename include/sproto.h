@@ -93,7 +93,7 @@ STATUS enum status sproto_bytes_decode(str text, struct buf *out, struct error *
 void sproto_note_key(const struct sproto_note *n, struct buf *out);
 // How the strip names it: "#12".
 void sproto_note_ref(const struct sproto_note *n, struct buf *out);
-// A state that never changes again: merged or closed.
+// A state that never changes again: merged or closed; of a change, live, failed or withdrawn.
 bool sproto_note_done(const struct sproto_note *n);
 
 // Where this user's state lives: $XDG_STATE_HOME, else ~/.local/state; and strip-owner's folder
@@ -111,6 +111,22 @@ struct sproto_clock {
 // Go's ClockAt: a moment as a post says it, "3:04 PM", with the date ("Jan 2 3:04 PM") on a day
 // other than now's, both in now's zone. Appended to out.
 void sproto_clock_at(int64_t at, struct sproto_clock now, struct buf *out);
+
+// ---- the changes that sessions handed in to genesis (src/changes.c)
+
+// Where one is, as genesis told this ix last: stage is waiting, testing, building, releasing, live, failed, stuck or withdrawn.
+struct sproto_change {
+    int64_t change;
+    str session, stage, title, words;
+    int64_t since; // milliseconds since 1970
+    bool over;
+};
+void sproto_change_put(const struct sproto_change *c); // in place of what was told of it before
+// Each of the session's, the one told of last first. each calls nothing of these.
+void sproto_changes_of(str session, void (*each)(void *context, const struct sproto_change *c), void *context);
+// Asked as a turn of the session ends: whether it ended only to wait for a change it handed in, so nobody is called with a sound. Once for each
+// change: a later turn, begun by its person say, ends as any does.
+bool sproto_turn_waits(str session);
 
 // ---- the client: calls on strip-owner, which serves in this process
 

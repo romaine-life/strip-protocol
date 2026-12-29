@@ -57,7 +57,11 @@ void sproto_note_ref(const struct sproto_note *n, struct buf *out) {
 }
 
 bool sproto_note_done(const struct sproto_note *n) {
-    return sproto_is(buf_str(&n->state), "merged") || sproto_is(buf_str(&n->state), "closed");
+    static const char *const done[] = {"merged", "closed", "live", "failed", "withdrawn"};
+    for (size_t i = 0; i < sizeof done / sizeof done[0]; i++) {
+        if (sproto_is(buf_str(&n->state), done[i])) return true;
+    }
+    return false;
 }
 
 // ---- where the state lives
