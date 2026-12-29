@@ -15,3 +15,4 @@ void sproto_clock_at(int64_t at, struct sproto_clock now, struct buf *out) {
     bool same_day = day.year == today.year && day.year_day == today.year_day;
     date_format(out, when, same_day ? "3:04 PM" : "Jan 2 3:04 PM");
 }
+THIS DOES NOT COMPILE (a trial: it is to come back)
